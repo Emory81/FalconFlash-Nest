@@ -648,6 +648,7 @@ void FlappyAssets::release() {
   pipeBody.release();
   pipeCap.release();
   background.release();
+  buildingMask.release();
 }
 
 void SuperFlashyAssets::release() {
@@ -865,7 +866,9 @@ bool loadFlappyAssets(FlappyAssets& assets, bool night, bool withBackground) {
   if (withBackground) {
     ok = loadOneImage(night ? "flappy/background_night.rgb332"
                             : "flappy/background_day.rgb332",
-                      "rgb332", 320, 240, assets.background, entries, count);
+                      "rgb332", 320, 240, assets.background, entries, count) &&
+         loadOneImage("flappy/building_mask.bit1", "bit1", 320, 0,
+                      assets.buildingMask, entries, count);
   }
   ok = ok &&
        loadOneImage("flappy/bird_closed.rgb565", "rgb565", 48, 48,

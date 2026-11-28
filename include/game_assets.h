@@ -30,6 +30,7 @@ struct FlappyAssets {
   GameAssetImage pipeBody;
   GameAssetImage pipeCap;
   GameAssetImage background;
+  GameAssetImage buildingMask;
 
   void release();
 };

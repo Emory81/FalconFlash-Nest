@@ -53,6 +53,7 @@ struct SuperFlashyAssets {
   GameAssetImage greenEgg;
   GameAssetImage rat;
   GameAssetImage fox;
+  GameAssetImage foxPounce;
   GameAssetImage nest;
   GameAssetImage eggCracking;
   GameAssetImage eggOpen;
@@ -85,7 +86,13 @@ struct SuperFlashyAssets {
   GameAssetImage mage;
   GameAssetImage mageFire;
   GameAssetImage mageBlast;
+  GameAssetImage mageRing;
   GameAssetImage pocketWatch;
+  GameAssetImage wood;
+  GameAssetImage chain;
+  GameAssetImage lock;
+  GameAssetImage key;
+  GameAssetImage safePit;
   GameAssetImage sky;
 
   void release();

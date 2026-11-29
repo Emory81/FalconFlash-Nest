@@ -26,7 +26,7 @@ constexpr char CACHE_ROOT[] = "/game_assets";
 constexpr char MANIFEST_PATH[] = "/game_assets/manifest.txt";
 constexpr char MANIFEST_PART_PATH[] = "/game_assets/manifest.txt.part";
 constexpr char MANIFEST_BACKUP_PATH[] = "/game_assets/manifest.txt.bak";
-constexpr uint8_t MAX_MANIFEST_ENTRIES = 72;
+constexpr uint8_t MAX_MANIFEST_ENTRIES = 80;
 constexpr uint16_t HASH_HEX_LENGTH = 64;
 constexpr uint32_t HTTP_TIMEOUT_MS = 12000;
 constexpr uint32_t RETRY_DELAY_MS = 1000;
@@ -669,6 +669,7 @@ void SuperFlashyAssets::release() {
   greenEgg.release();
   rat.release();
   fox.release();
+  foxPounce.release();
   nest.release();
   eggCracking.release();
   eggOpen.release();
@@ -701,7 +702,13 @@ void SuperFlashyAssets::release() {
   mage.release();
   mageFire.release();
   mageBlast.release();
+  mageRing.release();
   pocketWatch.release();
+  wood.release();
+  chain.release();
+  lock.release();
+  key.release();
+  safePit.release();
   sky.release();
 }
 
@@ -928,6 +935,7 @@ bool loadSuperFlashyAssets(SuperFlashyAssets& assets, bool withSky) {
       load("super/green_egg.rgb565", "rgb565", assets.greenEgg) &&
       load("super/rat.rgb565", "rgb565", assets.rat) &&
       load("super/fox.rgb565", "rgb565", assets.fox) &&
+      load("super/fox_pounce.rgb565", "rgb565", assets.foxPounce) &&
       load("super/nest.rgb565", "rgb565", assets.nest) &&
       load("super/egg_cracking.rgb565", "rgb565", assets.eggCracking) &&
       load("super/egg_open.rgb565", "rgb565", assets.eggOpen) &&
@@ -960,7 +968,13 @@ bool loadSuperFlashyAssets(SuperFlashyAssets& assets, bool withSky) {
       load("super/mage.rgb565", "rgb565", assets.mage) &&
       load("super/mage_fire.rgb565", "rgb565", assets.mageFire) &&
       load("super/mage_blast.rgb565", "rgb565", assets.mageBlast) &&
-      load("super/pocket_watch.rgb565", "rgb565", assets.pocketWatch);
+      load("super/mage_ring.rgb565", "rgb565", assets.mageRing) &&
+      load("super/pocket_watch.rgb565", "rgb565", assets.pocketWatch) &&
+      load("super/wood.rgb565", "rgb565", assets.wood) &&
+      load("super/chain.rgb565", "rgb565", assets.chain) &&
+      load("super/lock.rgb565", "rgb565", assets.lock) &&
+      load("super/key.rgb565", "rgb565", assets.key) &&
+      load("super/safe_pit.rgb565", "rgb565", assets.safePit);
   if (ok && withSky) {
     ok = load("super/sky.rle", "rle332", assets.sky);
   }
@@ -1049,6 +1063,9 @@ uint16_t sfbRatHeight = 0;
 const uint16_t* sfbFox = nullptr;
 uint16_t sfbFoxWidth = 0;
 uint16_t sfbFoxHeight = 0;
+const uint16_t* sfbFoxPounce = nullptr;
+uint16_t sfbFoxPounceWidth = 0;
+uint16_t sfbFoxPounceHeight = 0;
 const uint16_t* sfbNest = nullptr;
 uint16_t sfbNestWidth = 0;
 uint16_t sfbNestHeight = 0;
@@ -1145,9 +1162,27 @@ uint16_t sfbMageFireHeight = 0;
 const uint16_t* sfbMageBlast = nullptr;
 uint16_t sfbMageBlastWidth = 0;
 uint16_t sfbMageBlastHeight = 0;
+const uint16_t* sfbMageRing = nullptr;
+uint16_t sfbMageRingWidth = 0;
+uint16_t sfbMageRingHeight = 0;
 const uint16_t* sfbPocketWatch = nullptr;
 uint16_t sfbPocketWatchWidth = 0;
 uint16_t sfbPocketWatchHeight = 0;
+const uint16_t* sfbWood = nullptr;
+uint16_t sfbWoodWidth = 0;
+uint16_t sfbWoodHeight = 0;
+const uint16_t* sfbChain = nullptr;
+uint16_t sfbChainWidth = 0;
+uint16_t sfbChainHeight = 0;
+const uint16_t* sfbLock = nullptr;
+uint16_t sfbLockWidth = 0;
+uint16_t sfbLockHeight = 0;
+const uint16_t* sfbKey = nullptr;
+uint16_t sfbKeyWidth = 0;
+uint16_t sfbKeyHeight = 0;
+const uint16_t* sfbSafePit = nullptr;
+uint16_t sfbSafePitWidth = 0;
+uint16_t sfbSafePitHeight = 0;
 const uint16_t* sfbSkyRows = nullptr;
 const uint8_t* sfbSkyRuns = nullptr;
 
@@ -1179,6 +1214,8 @@ void bindSuperFlashyArt(const SuperFlashyAssets& assets) {
   setArt(assets.greenEgg, sfbGreenEgg, sfbGreenEggWidth, sfbGreenEggHeight);
   setArt(assets.rat, sfbRat, sfbRatWidth, sfbRatHeight);
   setArt(assets.fox, sfbFox, sfbFoxWidth, sfbFoxHeight);
+  setArt(assets.foxPounce, sfbFoxPounce, sfbFoxPounceWidth,
+         sfbFoxPounceHeight);
   setArt(assets.nest, sfbNest, sfbNestWidth, sfbNestHeight);
   setArt(assets.eggCracking, sfbEggCracking, sfbEggCrackingWidth,
          sfbEggCrackingHeight);
@@ -1229,8 +1266,15 @@ void bindSuperFlashyArt(const SuperFlashyAssets& assets) {
   setArt(assets.mageFire, sfbMageFire, sfbMageFireWidth, sfbMageFireHeight);
   setArt(assets.mageBlast, sfbMageBlast, sfbMageBlastWidth,
          sfbMageBlastHeight);
+  setArt(assets.mageRing, sfbMageRing, sfbMageRingWidth,
+         sfbMageRingHeight);
   setArt(assets.pocketWatch, sfbPocketWatch, sfbPocketWatchWidth,
          sfbPocketWatchHeight);
+  setArt(assets.wood, sfbWood, sfbWoodWidth, sfbWoodHeight);
+  setArt(assets.chain, sfbChain, sfbChainWidth, sfbChainHeight);
+  setArt(assets.lock, sfbLock, sfbLockWidth, sfbLockHeight);
+  setArt(assets.key, sfbKey, sfbKeyWidth, sfbKeyHeight);
+  setArt(assets.safePit, sfbSafePit, sfbSafePitWidth, sfbSafePitHeight);
   sfbSkyRows = nullptr;
   sfbSkyRuns = nullptr;
   if (assets.sky.data != nullptr && assets.sky.size >= 6 + sfbSkyHeight * 2) {

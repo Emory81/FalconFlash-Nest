@@ -7,6 +7,7 @@
 #include "game_assets.h"
 #include "games/arcade_games.h"
 #include "games/flappy_bird.h"
+#include "games/flashy_run.h"
 #include "games/gallery.h"
 #include "games/guitar_hero.h"
 #include "input/button_input.h"
@@ -30,7 +31,7 @@ constexpr const char* GAME_NAMES[] = {
     "Tic Tac Toe",   "Rock Paper",   "Flashy Dash",
     "Brick Breaker", "Guitar Hero",  "Pong",
     "Checkers",      "Chess",
-    "Gallery"};
+    "Flashy Run",    "Gallery"};
 constexpr uint8_t GAME_COUNT = sizeof(GAME_NAMES) / sizeof(GAME_NAMES[0]);
 constexpr uint8_t VISIBLE_ROWS = 2;
 
@@ -116,7 +117,10 @@ void drawGameIcon(TFT_eSPI& display, uint8_t index, const FlappyAssets& assets,
     case 10:
       drawChessIcon(display, x, y);
       break;
-    case 11:  // its picture is 72 x 40: centered in the tile
+    case 11:
+      drawFlashyRunIcon(display, x, y);
+      break;
+    case 12:  // its picture is 72 x 40: centered in the tile
       drawGalleryIcon(display, x + 10, y + 7);
       break;
     default:
@@ -325,6 +329,9 @@ void launchSelectedGame(TFT_eSPI& display, uint8_t selectedIndex) {
       runChess(display, twoPlayer);
       break;
     case 11:
+      runFlashyRun(display);
+      break;
+    case 12:
       runGallery(display);
       break;
   }

@@ -25,6 +25,9 @@ SYMBOLS = {
     "X": "ground (solid, drawn as grass)",
     "H": "dirt / background (not solid)",
     "Y": "yellow grass (one-way, crouch to drop through)",
+    "=": "wood",
+    "x": "chain on wood",
+    "l": "lock (a block beside chained wood)",
     "S": "player start",
     "N": "nest (goal)",
     "G": "gorilla",
@@ -40,10 +43,14 @@ SYMBOLS = {
     "F": "fox",
     "f": "glow frog",
     "w": "MagiCcoon",
+    "K": "MagiCcoon holding a key",
+    "y": "key (opens a lock)",
+    "j": "magic bean",
     "B": "box",
     "M": "mystery box",
     "m": "magic bean box",
     "b": "coin brick",
+    "?": "hidden coin brick (hit from below)",
     "P": "cardboard box (carry and throw)",
     "T": "tennis ball (carry and throw)",
     "h": "red egg (refills hearts)",
@@ -61,7 +68,8 @@ SYMBOLS = {
     "p": "mystery box holding a cardboard box",
     "t": "mystery box holding a tennis ball",
     "W": "mystery box holding a pocket watch",
-    **{d: f"bean spot for sublevel {d}" for d in "0123456789"},
+    **{d: f"bean spot (lowest row: safe pit) for sublevel {d}"
+       for d in "0123456789"},
 }
 
 # Mystery boxes with a chosen thing inside, in the order of BoxContent in the
@@ -72,6 +80,7 @@ BOXES = "BMmb" + MYSTERY
 HIDDEN_GOLD_ROW = -100  # see HIDDEN_GOLD_ROW in the game
 
 ARROWS = "RLUD"      # order of the masks in Level::arrows
+WOOD = "=x"          # wood: bare, chained
 MAX_PIT = 7          # tiles a running jump clears
 
 
@@ -119,8 +128,14 @@ def parse(path: Path):
         raise LevelError("needs at least one N (nest), here or in a sublevel")
     numbers = {n for n, _ in subs}
     maps = [main_level] + [lv for _, lv in subs]
-    if any(b[2] == 2 for lv in maps for b in lv["boxes"]) and 0 not in numbers:
-        warnings.append("has a magic bean box (m) but no sublevel 0, so most "
+    if (any(any(lv["locks"]) for lv in maps)
+            and not any(m[2] for lv in maps for m in lv["mages"])
+            and not any(t[2] == 6 for lv in maps for t in lv["loose"])):
+        warnings.append("has a lock (l) but no key (y) or MagiCcoon holding "
+                        "one (K)")
+    if (any(b[2] == 2 for lv in maps for b in lv["boxes"])
+            or any(t[2] == 5 for lv in maps for t in lv["loose"]))             and 0 not in numbers:
+        warnings.append("has a magic bean (m or j) but no sublevel 0, so most "
                         "vines will lead nowhere")
     for number in sorted({s[2] for lv in maps for s in lv["spots"]} - numbers):
         warnings.append(f"a bean spot asks for sublevel {number}, which does "
@@ -129,7 +144,8 @@ def parse(path: Path):
 
 
 # Things with open space around them, which can have the background behind.
-LOOSE_THINGS = "SNGgFfwOICcPThzkVA0123456789"
+# Chained wood and locks count too: they can vanish and show what is behind.
+LOOSE_THINGS = "SNGgFfwKOICcPThzkVAyj?xl0123456789"
 
 
 def dirt_cells(cell, width, rows):
@@ -203,6 +219,20 @@ def parse_map(lines, is_sub):
 
     solid, decor, arrows, yellow = [], [], [], []
     dirt = dirt_cells(cell, width, rows)
+    wood, chains, locks = [], [], []
+    for col in range(width):
+        w_mask = c_mask = l_mask = 0
+        for row in range(rows):
+            ch = cell(col, row)
+            if ch in tuple(WOOD):
+                w_mask |= 1 << row
+            if ch == "x":
+                c_mask |= 1 << row
+            if ch == "l":
+                l_mask |= 1 << row
+        wood.append(w_mask)
+        chains.append(c_mask)
+        locks.append(l_mask)
     for col in range(width):
         a_masks = [0] * len(ARROWS)
         s_mask = d_mask = y_mask = 0
@@ -213,6 +243,10 @@ def parse_map(lines, is_sub):
             elif ch in ARROWS:  # solid, apart from the one way through
                 s_mask |= 1 << row
                 a_masks[ARROWS.index(ch)] |= 1 << row
+            elif ch in tuple(WOOD) or ch == "l":
+                s_mask |= 1 << row
+                if (col, row) in dirt:
+                    d_mask |= 1 << row
             elif ch == "Y":  # collides like an up block
                 s_mask |= 1 << row
                 a_masks[ARROWS.index("U")] |= 1 << row
@@ -243,7 +277,7 @@ def parse_map(lines, is_sub):
     spots, infinities, coins, greens, items = [], [], [], [], []
     frogs, mages = [], []
     cardboard = set()  # cells a cardboard box ends up in
-    loose = []         # eggs and rats placed in the map
+    loose = []         # eggs, rats, beans and keys placed in the map
     for col in range(width):
         for row in range(rows):
             ch = cell(col, row)
@@ -258,8 +292,9 @@ def parse_map(lines, is_sub):
                 foxes.append((col, stand_row("F (fox)", col, row)))
             elif ch == "f":
                 frogs.append((col, stand_row("f (glow frog)", col, row)))
-            elif ch == "w":
-                mages.append((col, stand_row("w (MagiCcoon)", col, row)))
+            elif ch in ("w", "K"):
+                mages.append((col, stand_row(f"{ch} (MagiCcoon)", col, row),
+                              1 if ch == "K" else 0))
             elif ch == "O":
                 golds.append((col, row))  # stays where it is drawn
             elif ch == "I":
@@ -278,6 +313,10 @@ def parse_map(lines, is_sub):
                 loose.append((col, stand_row("A (rat)", col, row), 3))
             elif ch == "V":
                 loose.append((col, row, 4))  # stays where it is drawn
+            elif ch == "j":
+                loose.append((col, row, 5))  # the game lets it fall
+            elif ch == "y":
+                loose.append((col, stand_row("y (key)", col, row), 6))
             elif ch in ("P", "T"):
                 # These also come to rest on a cardboard box, so they stack.
                 # Rows are read bottom up, so the one below is already placed.
@@ -297,6 +336,8 @@ def parse_map(lines, is_sub):
                 boxes.append((col * TILE, row * TILE, kind))
                 if ch == MYSTERY_OF["O"]:  # counted with the golden eggs
                     golds.append((col, HIDDEN_GOLD_ROW - row))
+            elif ch == "?":  # not in BOXES: nothing can rest on it
+                boxes.append((col * TILE, row * TILE, -1))
             elif ch.isdigit():
                 # on the top line it marks the whole column (row -1)
                 spots.append((col, -1 if row == rows - 1 else row, int(ch)))
@@ -308,6 +349,14 @@ def parse_map(lines, is_sub):
         raise LevelError(f"needs exactly one S (player start), found {len(starts)}")
 
     warnings = []
+    for col in range(width):
+        for row in range(rows):
+            if cell(col, row) == "l" and not any(
+                    0 <= c < width and 0 <= r < rows and cell(c, r) == "x"
+                    for c, r in ((col - 1, row), (col + 1, row),
+                                 (col, row - 1), (col, row + 1))):
+                warnings.append(f"the lock at column {col + 1} has no chained "
+                                "wood (x) beside it")
     col = width if is_sub else 0  # falling out of a sublevel is safe
     while col < width:  # gaps wider than a running jump
         if solid[col] == 0:
@@ -315,7 +364,8 @@ def parse_map(lines, is_sub):
             while end + 1 < width and solid[end + 1] == 0:
                 end += 1
             size = end - col + 1
-            if size > MAX_PIT and col > 0 and end < width - 1:
+            safe = any(r == 0 and col <= c <= end for c, r, _ in spots)
+            if size > MAX_PIT and col > 0 and end < width - 1 and not safe:
                 warnings.append(f"gap of {size} tiles at columns {col + 1}-{end + 1} "
                                 f"is wider than a running jump ({MAX_PIT})")
             col = end + 1
@@ -330,17 +380,19 @@ def parse_map(lines, is_sub):
         "spots": spots, "infinities": infinities,
         "coins": coins, "greens": greens, "items": items,
         "loose": loose, "frogs": frogs, "mages": mages,
+        "wood": wood, "chains": chains, "locks": locks,
     }, warnings
 
 
-def grassy_masks(solid, arrows, yellow):
+def grassy_masks(solid, arrows, yellow, wood):
     """Per column: the direction blocks touching grass, or touching another
     grassy direction block (sides, above and below)."""
     cells = {(col, row) for col, masks in enumerate(arrows)
              for row in range(MAX_ROWS) if any((m >> row) & 1 for m in masks)
              and not (yellow[col] >> row) & 1}  # yellow grass counts as grass
     grass = {(col, row) for col, mask in enumerate(solid)
-             for row in range(MAX_ROWS) if (mask >> row) & 1} - cells
+             for row in range(MAX_ROWS)
+             if (mask >> row) & 1 and not (wood[col] >> row) & 1} - cells
     grassy, frontier = set(), list(grass)
     while frontier:
         col, row = frontier.pop()
@@ -377,7 +429,8 @@ def emit_map(lines, p, lv):
     masks = ["{" + ", ".join(hexu(m) for m in a) + "}" for a in lv["arrows"]]
     lines.append(f"constexpr uint32_t {p}_ARROWS[][4] = {{\n{c_array(masks, per_line=4)}\n}};")
     lines.append(f"constexpr int16_t {p}_GOLDS[][2] = {{{pairs(lv['golds'] or [(0, 0)])}}};")
-    grassy = grassy_masks(lv["solid"], lv["arrows"], lv["yellow"])
+    blocks = [w | l for w, l in zip(lv["wood"], lv["locks"])]
+    grassy = grassy_masks(lv["solid"], lv["arrows"], lv["yellow"], blocks)
     lines.append(f"constexpr uint32_t {p}_GRASSY[] = {{\n{c_array(grassy, fmt=hexu)}\n}};")
     lines.append(f"constexpr int16_t {p}_SPOTS[][3] = {{{pairs(lv['spots'] or [(0, 0, 0)])}}};")
     lines.append(f"constexpr int16_t {p}_INFINITIES[][2] = {{{pairs(lv['infinities'] or [(0, 0)])}}};")
@@ -387,7 +440,10 @@ def emit_map(lines, p, lv):
     lines.append(f"constexpr int16_t {p}_ITEMS[][3] = {{{pairs(lv['items'] or [(0, 0, 0)])}}};")
     lines.append(f"constexpr int16_t {p}_LOOSE[][3] = {{{pairs(lv['loose'] or [(0, 0, 0)])}}};")
     lines.append(f"constexpr int16_t {p}_FROGS[][2] = {{{pairs(lv['frogs'] or [(0, 0)])}}};")
-    lines.append(f"constexpr int16_t {p}_MAGES[][2] = {{{pairs(lv['mages'] or [(0, 0)])}}};")
+    lines.append(f"constexpr int16_t {p}_MAGES[][3] = {{{pairs(lv['mages'] or [(0, 0, 0)])}}};")
+    for key in ("wood", "chains", "locks"):
+        if any(lv[key]):  # most maps have none
+            lines.append(f"constexpr uint32_t {p}_{key.upper()}[] = {{\n{c_array(lv[key], fmt=hexu)}\n}};")
     lines.append("")
 
 
@@ -402,7 +458,9 @@ def initializer(p, lv, subs="nullptr, nullptr, 0"):
             f"{p}_YELLOW, {p}_ITEMS, {len(lv['items'])}, "
             f"{p}_LOOSE, {len(lv['loose'])}, "
             f"{p}_FROGS, {len(lv['frogs'])}, "
-            f"{p}_MAGES, {len(lv['mages'])}}}")
+            f"{p}_MAGES, {len(lv['mages'])}, "
+            + ", ".join(f"{p}_{key.upper()}" if any(lv[key]) else "nullptr"
+                        for key in ("wood", "chains", "locks")) + "}")
 
 
 def emit(levels):
@@ -412,7 +470,7 @@ def emit(levels):
     def most(key, floor=1):
         return max([len(lv[key]) for lv in maps] + [floor])
 
-    specials = max([sum(b[2] != 0 for b in lv["boxes"]) + len(lv["loose"])
+    specials = max([sum(b[2] > 0 for b in lv["boxes"]) + len(lv["loose"])
                     for lv in maps] + [1])
 
     lines = [
@@ -429,6 +487,7 @@ def emit(levels):
         "  const int16_t (*gorillas)[3];     // {column, row, red?}",
         "  uint8_t gorillaCount;",
         "  const int16_t (*boxes)[3];        // {x px, bottom px above the map bottom,",
+        "                                    //  -1 hidden coin brick /",
         "                                    //  0 brick / 1 mystery / 2 magic bean",
         "                                    //  / 3 coin brick / 4 on: mystery",
         "                                    //  box with a chosen thing inside}",
@@ -459,22 +518,31 @@ def emit(levels):
         "  uint8_t itemCount;",
         "  const int16_t (*loose)[3];        // {column, row, 0 red egg / 1 blue",
         "                                    //  / 2 rotten egg / 3 rat",
-        "                                    //  / 4 pocket watch}",
+        "                                    //  / 4 pocket watch / 5 bean",
+        "                                    //  / 6 key}",
         "  uint16_t looseCount;",
         "  const int16_t (*frogs)[2];        // glow frogs {column, row}",
         "  uint8_t frogCount;",
-        "  const int16_t (*mages)[2];        // MagiCcoons {column, row}",
+        "  const int16_t (*mages)[3];        // MagiCcoons {column, row, key?}",
         "  uint8_t mageCount;",
+        "  const uint32_t* wood;             // per column: wood tiles (also solid)",
+        "  const uint32_t* chains;           // per column: wood with a chain on it",
+        "  const uint32_t* locks;            // per column: chains with a lock",
         "};",
         "",
         f"constexpr uint8_t LEVEL_MAX_GORILLAS = {most('gorillas')};",
         f"constexpr uint16_t LEVEL_MAX_BOXES = {most('boxes')};",
         "// Most in one map: boxes that give something out (not plain bricks),",
-        "// plus placed eggs and rats.",
+        "// plus placed eggs, rats, beans and keys.",
         f"constexpr uint16_t LEVEL_MAX_SPECIALS = {specials};",
         f"constexpr uint8_t LEVEL_MAX_FOXES = {most('foxes')};",
         f"constexpr uint8_t LEVEL_MAX_FROGS = {most('frogs')};",
         f"constexpr uint8_t LEVEL_MAX_MAGES = {most('mages')};",
+        "constexpr uint8_t LEVEL_MAX_PLACED_KEYS = %d;" % max(
+            [sum(t[2] == 6 for t in lv["loose"]) for lv in maps] + [0]),
+        # widest map with a lock: the game remembers what was opened in these
+        "constexpr int16_t LEVEL_MAX_LOCK_COLS = %d;" % max(
+            [lv["width"] for lv in maps if any(lv["locks"])] + [1]),
         f"constexpr int16_t LEVEL_MAX_ROWS = {max(lv['rows'] for lv in maps)};",
         f"constexpr uint8_t LEVEL_MAX_NESTS = {most('nests')};",
         f"constexpr uint8_t LEVEL_MAX_GOLDS = {most('golds')};",

@@ -157,6 +157,8 @@ ASSETS: list[tuple[str, Path, str, float]] = [
     ("super/blue_egg.rgb565", SUPER_ART / "BlueEgg.png", "rgb565", 1.0),
     ("super/rat.rgb565", SUPER_ART / "Rat.png", "rgb565", 1.0),
     ("super/fox.rgb565", SUPER_ART / "Fox.png", "rgb565", 1.0),
+    ("super/fox_pounce.rgb565", SUPER_ART / "FoxPounce.png",
+     "rgb565", 1.0),
     ("super/nest.rgb565", SUPER_ART / "Nest.png", "rgb565", 1.0),
     ("super/egg_cracking.rgb565", SUPER_ART / "CrackingEgg.png",
      "rgb565", 1.0),
@@ -251,13 +253,26 @@ FROG_SPRITES = [
 ]
 
 
-# MagiCcoon, the magic raccoon, and its blast, also at their own sizes.
+# MagiCcoon, the magic raccoon, its staff glow and the ring it fires, also
+# at their own sizes.
 MAGE_SPRITES = [
     ("super/mage.rgb565", SUPER_ART / "MagiCcoon.png", (25, 25)),
     ("super/mage_fire.rgb565", SUPER_ART / "MagiCcoonFire.png", (36, 25)),
-    ("super/mage_blast.rgb565", SUPER_ART / "RedMagicBlast.png", (13, 10)),
+    ("super/mage_blast.rgb565", SUPER_ART / "RedMagicBlast.png", (13, 14)),
+    ("super/mage_ring.rgb565", SUPER_ART / "MagicRingProjectile.png", (8, 12)),
+    # The cosmic owl of Flashy Dash.
+    ("super/cosmic_owl_up.rgb565", SUPER_ART / "CosmicOwlWingsUp.png",
+     (53, 39)),
+    ("super/cosmic_owl_down.rgb565", SUPER_ART / "CosmicOwlWingsDown.png",
+     (53, 39)),
     # The pocket watch powerup.
     ("super/pocket_watch.rgb565", SUPER_ART / "PocketWatch.png", (15, 17)),
+    # Wood, the chains on it, their lock and its key.
+    ("super/wood.rgb565", SUPER_ART / "WoodTile.png", (16, 16)),
+    ("super/chain.rgb565", SUPER_ART / "Chain.png", (16, 9)),
+    ("super/lock.rgb565", SUPER_ART / "Lock.png", (16, 25)),
+    ("super/key.rgb565", SUPER_ART / "Key.png", (25, 16)),
+    ("super/safe_pit.rgb565", SUPER_ART / "SafePit.png", (16, 16)),
 ]
 
 

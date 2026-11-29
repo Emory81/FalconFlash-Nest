@@ -9,7 +9,6 @@
 #include "audio/audio_helper.h"
 #include "input/button_input.h"
 #include "game_assets.h"
-#include "games/building_mask.h"
 #include "leaderboard.h"
 
 namespace {
@@ -209,8 +208,13 @@ void drawSpriteRotatedInBand(TFT_eSPI& display, int16_t centerX,
 
 // A filled circle that only shows where the building does not cover it. The
 // display may be a strip of the screen starting at row bandTop.
-void drawSmokePuff(TFT_eSPI& display, int16_t centerX, int16_t centerY,
-                   int16_t radius, uint16_t color, int16_t bandTop) {
+void drawSmokePuff(TFT_eSPI& display, const GameAssetImage& mask,
+                   int16_t centerX, int16_t centerY, int16_t radius,
+                   uint16_t color, int16_t bandTop) {
+  const uint16_t maskRowBytes = mask.width / 8;
+  const bool hasMask =
+      mask.data != nullptr && maskRowBytes > 0 && (mask.width % 8) == 0 &&
+      mask.size >= static_cast<uint32_t>(mask.height) * maskRowBytes;
   for (int16_t dy = -radius; dy <= radius; ++dy) {
     const int16_t y = centerY + dy;
     if (y < bandTop || y >= bandTop + display.height()) {
@@ -219,12 +223,11 @@ void drawSmokePuff(TFT_eSPI& display, int16_t centerX, int16_t centerY,
     const int16_t halfW =
         static_cast<int16_t>(sqrtf(radius * radius + radius - dy * dy));
     for (int16_t x = centerX - halfW; x <= centerX + halfW; ++x) {
-      if (x < 0 || x >= BUILDING_MASK_WIDTH) {
+      if (x < 0 || x >= BACKGROUND_WIDTH) {
         continue;
       }
-      if (y < BUILDING_MASK_HEIGHT &&
-          (pgm_read_byte(&buildingMask[y * (BUILDING_MASK_WIDTH / 8) + x / 8]) &
-           (0x80 >> (x % 8)))) {
+      if (hasMask && y >= 0 && y < mask.height && x < mask.width &&
+          (mask.data[y * maskRowBytes + x / 8] & (0x80 >> (x % 8)))) {
         continue;
       }
       display.drawPixel(x, y - bandTop, color);
@@ -235,7 +238,8 @@ void drawSmokePuff(TFT_eSPI& display, int16_t centerX, int16_t centerY,
 // Positions come from the clock, so the smoke needs no state and keeps the same
 // pace whatever the frame rate.
 // `now` is the same for every strip of one frame.
-void drawSmoke(TFT_eSPI& display, uint32_t now, int16_t bandTop = 0) {
+void drawSmoke(TFT_eSPI& display, const GameAssetImage& mask, uint32_t now,
+               int16_t bandTop = 0) {
   // Grays that survive the 8-bit sprite without picking up a tint.
   constexpr uint16_t LIGHT = 0xB5B5;
   constexpr uint16_t MID = 0x9495;
@@ -259,8 +263,8 @@ void drawSmoke(TFT_eSPI& display, uint32_t now, int16_t bandTop = 0) {
     const float y =
         SMOKE_Y - age * (SMOKE_Y + SMOKE_END_RADIUS + 5.0f);
     const float x = SMOKE_X + SMOKE_DRIFT * age + JITTER_X[i] * growth;
-    drawSmokePuff(display, lroundf(x), lroundf(y), lroundf(radius), SHADES[i],
-                  bandTop);
+    drawSmokePuff(display, mask, lroundf(x), lroundf(y), lroundf(radius),
+                  SHADES[i], bandTop);
   }
 }
 
@@ -283,16 +287,16 @@ void drawBackground(TFT_eSPI& display, TFT_eSprite* sprite,
   if (image == nullptr) {
     TFT_eSPI& canvas = sprite != nullptr ? *sprite : display;
     canvas.fillRect(0, 0, BACKGROUND_WIDTH, BACKGROUND_HEIGHT, PLAIN_SKY);
-    drawSmoke(canvas, millis());
+    drawSmoke(canvas, assets.buildingMask, millis());
     return;
   }
   if (sprite != nullptr) {
     memcpy(sprite->getPointer(), image, assets.background.size);
-    drawSmoke(*sprite, millis());
+    drawSmoke(*sprite, assets.buildingMask, millis());
   } else {
     display.pushImage(0, 0, BACKGROUND_WIDTH, BACKGROUND_HEIGHT,
                       const_cast<uint8_t*>(image), true);
-    drawSmoke(display, millis());
+    drawSmoke(display, assets.buildingMask, millis());
   }
 }
 
@@ -687,7 +691,7 @@ void runFlappyBird(TFT_eSPI& display) {
           } else {
             frameBand.fillSprite(PLAIN_SKY);
           }
-          drawSmoke(frameBand, frameTime, bandTop);
+          drawSmoke(frameBand, assets.buildingMask, frameTime, bandTop);
           drawFrameInBand(frameBand, assets, bandTop, screenH, birdY,
                           birdVelocity, pipeSpeed, pipes, pipeCount, score,
                           bestAtStart, flapStartedAt);

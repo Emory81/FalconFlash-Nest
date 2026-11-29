@@ -279,6 +279,22 @@ def boot_logo() -> tuple[int, int, bytes]:
     return image.width, image.height, bytes(pixels)
 
 
+def building_mask() -> tuple[int, int, bytes]:
+    """One bit per pixel (MSB first), set where the Frey building covers the
+    Flappy Falcon sky, down to the last row that shows any sky."""
+    building = Image.open(ART / "FreyDrawingBackground.png").convert("RGBA")
+    alpha = building.getchannel("A")
+    width = building.width
+    rows = 1 + max(y for y in range(building.height) for x in range(width)
+                   if alpha.getpixel((x, y)) < 128)
+    mask = bytearray(rows * width // 8)
+    for y in range(rows):
+        for x in range(width):
+            if alpha.getpixel((x, y)) >= 128:
+                mask[y * (width // 8) + x // 8] |= 0x80 >> (x % 8)
+    return width, rows, bytes(mask)
+
+
 def sky_rle() -> tuple[int, int, bytes]:
     """RGB332 sky, run-length encoded the way the game unpacks it."""
     image = Image.open(SUPER_ART / "Sky.png").convert("RGB")
@@ -335,6 +351,18 @@ def main() -> None:
         written.add(relative)
         total += len(data)
         print(f"{relative}: {width}x{height}, {len(data)} bytes")
+
+    mask_w, mask_h, mask = building_mask()
+    mask_path = OUT / "flappy" / "building_mask.bit1"
+    mask_path.parent.mkdir(parents=True, exist_ok=True)
+    mask_path.write_bytes(mask)
+    mask_digest = hashlib.sha256(mask).hexdigest()
+    manifest.append(
+        f"flappy/building_mask.bit1|{mask_w}|{mask_h}|bit1|{len(mask)}|{mask_digest}"
+    )
+    written.add("flappy/building_mask.bit1")
+    total += len(mask)
+    print(f"flappy/building_mask.bit1: {mask_w}x{mask_h}, {len(mask)} bytes")
 
     sky_w, sky_h, sky = sky_rle()
     sky_path = OUT / "super" / "sky.rle"

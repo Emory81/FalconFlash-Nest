@@ -296,7 +296,6 @@ constexpr int16_t RAT_H = 18;
 constexpr int16_t RAT_SINK = 0;
 constexpr float RAT_JUMP_VELOCITY = -6.0f;  // about 23 px: onto one block
 constexpr float RAT_SIGHT_X = 180.0f;    // how far off it spots a key
-constexpr float RAT_SIGHT_DOWN = 64.0f;  // and how far below itself
 
 struct Rat {
   bool active;
@@ -3277,8 +3276,8 @@ void knockOff(const uint16_t* art, int16_t w, int16_t h, float x, float y,
               float fromX);
 
 // The middle of the nearest loose key an awake rat can see, or -1. It looks
-// along its own level and down a little, and over anything one block high but
-// not through taller walls or stacks of boxes.
+// along its own level and one block up (it never climbs down), and over anything
+// one block high but not through taller walls or stacks of boxes.
 float keySeenByRat(const Rat& r, int16_t screenH) {
   const float eyeX = r.x + RAT_W / 2.0f;
   const int16_t row = static_cast<int16_t>(floorf((screenH - (r.y - 2)) / TILE));
@@ -3288,7 +3287,7 @@ float keySeenByRat(const Rat& r, int16_t screenH) {
     if (!k.active || k.rat != 0) continue;
     const float keyX = k.x + KEY_W / 2.0f;
     const float away = fabsf(keyX - eyeX);
-    if (away >= nearest || k.y < r.y - TILE || k.y > r.y + RAT_SIGHT_DOWN) {
+    if (away >= nearest || k.y < r.y - TILE || k.y > r.y + 4) {
       continue;
     }
     bool hidden = false;
@@ -3459,7 +3458,12 @@ bool updateObjects(Player& p, Status& st, uint32_t now, int16_t screenH,
         if (nextX >= 0 && nextX + RAT_W <= worldW() &&
             !gorillaInRatsWay(gorillas, r, nextX)) {
           if (!filled(front, row)) {
-            r.x = nextX;
+            // It will not walk off an edge, not even over a one-block gap:
+            // there must be ground right under its front paws.
+            const float paws = dir > 0 ? nextX + RAT_W - 2 : nextX;
+            const float ground =
+                surfaceBelow(paws, 2, r.y, 0.5f, screenH);
+            if (r.vy != 0 || (ground >= 0 && ground - r.y < 4)) r.x = nextX;
           } else if (r.vy == 0 && !filled(front, row + 1) &&
                      !filled(columnAt(r.x), row + 1) &&
                      !filled(columnAt(r.x + RAT_W - 0.01f), row + 1)) {
@@ -3947,7 +3951,33 @@ void updateItems(const Player& p, Gorilla* gorillas, Status& st, uint32_t now,
   }
 }
 
-void throwItem(Item& it, const Player& p) {
+// A bird standing up against direction blocks throws through them, whichever
+// way they point: the item starts on their far side, if there is room there.
+void throwThroughArrows(Item& it, const Player& p, int16_t screenH) {
+  const int16_t s = itemSize(it);
+  const int step = p.facingRight ? 1 : -1;
+  const auto arrowsIn = [&](int16_t col) {
+    for (int16_t row = 0; row < MAX_ROWS; ++row) {
+      if (solidTile(col, row) && arrowAt(col, row) != ARROW_NONE &&
+          rowTop(row, screenH) < it.y - 1.0f &&
+          rowBottom(row, screenH) > it.y - s) {
+        return true;
+      }
+    }
+    return false;
+  };
+  // The column just past the bird's front.
+  int16_t col = columnAt(p.facingRight ? p.x + PLAYER_W + 2.0f : p.x - 2.0f);
+  if (!arrowsIn(col)) return;
+  while (arrowsIn(col)) col += step;
+  const float x = p.facingRight ? col * TILE : (col + 1) * TILE - s;
+  if (!itemBlocked(x, it.y, s, p.facingRight ? ARROW_RIGHT : ARROW_LEFT,
+                   screenH)) {
+    it.x = x;
+  }
+}
+
+void throwItem(Item& it, const Player& p, int16_t screenH) {
   const int16_t s = itemSize(it);
   it.state = ItemState::Free;
   it.x = constrain(p.x + (PLAYER_W - s) / 2.0f, 0.0f,
@@ -3959,6 +3989,7 @@ void throwItem(Item& it, const Player& p) {
   it.vy = THROW_LIFT;
   it.thrown = true;
   it.armed = false;
+  throwThroughArrows(it, p, screenH);
   audioPlayTone(600, 40);
 }
 
@@ -4724,7 +4755,7 @@ void runSuperFlashyBirds(TFT_eSPI& display) {
               lastDirectionHeld = 0;
             }
           } else if (heldMs >= THROW_HOLD_MS) {
-            throwItem(items[item], p);
+            throwItem(items[item], p, worldH);
           } else {
             crouchWanted = !crouchWanted;
           }

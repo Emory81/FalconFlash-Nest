@@ -73,7 +73,7 @@ are padded with air, so you don't need trailing dots.
 | `K` | MagiCcoon holding a key |
 | `y` | key (drops to the ground; touch to take it) |
 | `j` | magic bean (falls like one out of an `m` box) |
-| `A` | rat (waits until you come near, then chases you; hops up one block) |
+| `A` | rat (waits until you come near, then chases you; hops up one block, and stops at any edge or gap) |
 | `h` | red egg (refills hearts; hangs where you draw it) |
 | `z` | blue egg (speed boost; hangs where you draw it) |
 | `k` | rotten egg (looks like a red egg; a rat hatches when you come near) |
@@ -158,7 +158,7 @@ XXXXXXXXXXXX..XX
   wood stays. One key opens one lock.
 - A thrown or sliding cardboard box or tennis ball that hits a key sends it
   sliding.
-- An awake rat that sees a loose key (nearby, level with it or a little below,
+- An awake rat that sees a loose key (nearby, level with it or one block up,
   with nothing two blocks high between) runs to it and carries it off instead of chasing
   you. With the key it chases you again; kill it to get the key back.
 - Keys go with you into sublevels, and are lost when you die. Locks and
@@ -242,6 +242,8 @@ nest in its main map or a sublevel.
 - A thrown cardboard box knocks an enemy back and stuns it for about 2 seconds.
   A stunned enemy can't hurt you. A thrown tennis ball kills it, except a
   gorilla or red gorilla: it blocks the ball, which bounces off.
+- Standing right against a direction block, you throw through it, whichever way
+  it points, as long as there is room on the other side.
 - A thrown box or ball collects the eggs and coins it touches for you. A rotten
   egg it hits cracks open instead.
 - Every direction block holds them up, whichever way its arrow points.

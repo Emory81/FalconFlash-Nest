@@ -4179,9 +4179,16 @@ void updateItems(const Player& p, Gorilla* gorillas, Status& st, uint32_t now,
       it.vx = -it.vx * ITEM_BOUNCE;
     }
 
+    // A thrown tennis ball flies through direction blocks, whichever way they
+    // point (ARROW_NONE: only ordinary tiles and boxes stop it). They still
+    // hold it up when it comes down on one.
+    const bool piercing = it.thrown && it.kind == ItemKind::Ball;
+
     // Sideways.
     if (it.vx != 0) {
-      const ArrowDir way = it.vx > 0 ? ARROW_RIGHT : ARROW_LEFT;
+      const ArrowDir way = piercing   ? ARROW_NONE
+                           : it.vx > 0 ? ARROW_RIGHT
+                                       : ARROW_LEFT;
       // Boxes that already overlap are let apart.
       const Item* other = cardboardAt(it.x + it.vx, it.y, s, &it);
       if (itemBlocked(it.x + it.vx, it.y, s, way, screenH) ||
@@ -4206,7 +4213,8 @@ void updateItems(const Player& p, Gorilla* gorillas, Status& st, uint32_t now,
     // Up and down.
     const float prevY = it.y;
     it.vy = min(it.vy + GRAVITY, MAX_FALL);
-    if (it.vy < 0 && itemBlocked(it.x, it.y + it.vy, s, ARROW_UP, screenH)) {
+    if (it.vy < 0 && itemBlocked(it.x, it.y + it.vy, s,
+                                 piercing ? ARROW_NONE : ARROW_UP, screenH)) {
       it.vy = 0;
     }
     it.y += it.vy;

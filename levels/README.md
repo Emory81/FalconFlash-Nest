@@ -242,6 +242,8 @@ nest in its main map or a sublevel.
 - A thrown cardboard box knocks an enemy back and stuns it for about 2 seconds.
   A stunned enemy can't hurt you. A thrown tennis ball kills it, except a
   gorilla or red gorilla: it blocks the ball, which bounces off.
+- A thrown tennis ball flies through any direction block, sideways or upward,
+  whichever way it points; one still holds it up if it comes down on it.
 - Standing right against a direction block, you throw through it, whichever way
   it points, as long as there is room on the other side.
 - A thrown box or ball collects the eggs and coins it touches for you. A rotten

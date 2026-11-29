@@ -2395,10 +2395,6 @@ uint8_t gorillasAbove(const Gorilla* g, uint8_t i, uint8_t depth = 0) {
   return most;
 }
 
-bool stackedGorilla(const Gorilla* g, uint8_t i) {
-  return g[i].carrier != 0 || gorillasAbove(g, i) > 0;
-}
-
 void dropGorilla(Gorilla& a) {
   a.carrier = 0;
   a.falling = true;
@@ -2406,18 +2402,34 @@ void dropGorilla(Gorilla& a) {
   a.knockVx = 0;
 }
 
-// A thrown box sends gorilla i out of its stack; those on it drop.
-void knockOffStack(Gorilla* g, uint8_t i, float vx) {
+// A thrown box knocks gorilla i off whatever it stands on, and those on it
+// drop. With a block right above its head it cannot pop up: it is shoved one
+// block along instead.
+void knockGorilla(Gorilla* g, uint8_t i, float vx, int16_t screenH) {
   for (uint8_t j = 0; j < MAX_GORILLAS; ++j) {
     if (g[j].alive && g[j].carrier == i + 1) dropGorilla(g[j]);
   }
   Gorilla& a = g[i];
-  if (a.carrier != 0) {
-    dropGorilla(a);
-    a.vy = -3.0f;
+  const int16_t above =
+      static_cast<int16_t>(floorf((screenH - (a.y - 2)) / TILE)) + 1;
+  bool ceiling = false;
+  for (int16_t col = columnAt(a.x + GORILLA_INSET);
+       col <= columnAt(a.x + GORILLA_INSET + GORILLA_BODY - 0.01f); ++col) {
+    if (solidTile(col, above) || boxAt(col, above, screenH)) ceiling = true;
   }
+  dropGorilla(a);  // it lands again at once if there is still ground under it
   a.stun = STUN_TICKS;
-  a.knockVx = vx;
+  if (!ceiling) {
+    a.vy = -3.0f;
+    a.knockVx = vx;
+    return;
+  }
+  const float x = a.x + (vx > 0 ? TILE : -TILE);
+  if (x >= 0 && x + GORILLA_W <= worldW() &&
+      !areaFilled(x + GORILLA_INSET, a.y, GORILLA_BODY, GORILLA_BODY,
+                  screenH)) {
+    a.x = x;
+  }
 }
 
 // One tick through the air, until it lands on a gorilla or on the ground.
@@ -2540,6 +2552,14 @@ void updateGorillas(Gorilla* g, Player& p, int16_t screenH) {
                                     tall * GORILLA_H, screenH)) &&
           gorillaPush(a, nextX, screenH)) {
         a.x = nextX;
+      } else if (!gTimeStopped && stunned && a.knockVx != 0 &&
+                 !support(columnAt(nextX + GORILLA_W / 2.0f)) &&
+                 !areaFilled(nextX + GORILLA_INSET, a.y, GORILLA_BODY,
+                             GORILLA_BODY, screenH)) {
+        a.x = nextX;
+        a.falling = true;
+        a.vy = 0;
+        continue;
       } else if (!gTimeStopped && !a.red && !stunned) {
         a.dir = -a.dir;
       }
@@ -3996,7 +4016,7 @@ void itemCollects(const Item& it, Status& st, uint32_t now, int16_t screenH) {
 }
 
 // A thrown item meeting an enemy. True if it hit one.
-bool itemHitsEnemy(const Item& it, Gorilla* gorillas) {
+bool itemHitsEnemy(const Item& it, Gorilla* gorillas, int16_t screenH) {
   const float s = itemSize(it);
   const auto hits = [&](float x, float y, float w, float h) {
     return it.x + s > x && it.x < x + w && it.y > y - h && it.y - s < y;
@@ -4020,12 +4040,7 @@ bool itemHitsEnemy(const Item& it, Gorilla* gorillas) {
     if (ball) {
       audioPlayTone(330, 40);  // it blocks the ball, which just bounces off
     } else {
-      if (stackedGorilla(gorillas, struck)) {
-        knockOffStack(gorillas, struck, knock);
-      } else {
-        g.stun = STUN_TICKS;
-        g.knockVx = knock;
-      }
+      knockGorilla(gorillas, struck, knock, screenH);
       audioPlayTone(250, 60);
     }
     return true;
@@ -4134,7 +4149,8 @@ bool stackedBox(const Item& box) {
   return false;
 }
 
-// A thrown tennis ball about to meet a stacked box sends it out of the stack.
+// A thrown tennis ball about to meet a stacked box sends it out of the stack,
+// and one about to meet a box sitting still on its own pushes it along.
 bool knockStackedBox(const Item& ball) {
   const float x = ball.x + ball.vx;
   const float y = ball.y + ball.vy;
@@ -4143,7 +4159,8 @@ bool knockStackedBox(const Item& ball) {
   for (auto& o : items) {
     if (o.state != ItemState::Free || o.kind != ItemKind::Cardboard ||
         x + BALL_SIZE <= o.x || x >= o.x + CARDBOARD_SIZE ||
-        y <= o.y - CARDBOARD_SIZE || y - BALL_SIZE >= o.y || !stackedBox(o)) {
+        y <= o.y - CARDBOARD_SIZE || y - BALL_SIZE >= o.y ||
+        (!stackedBox(o) && (o.vx != 0 || o.vy != 0))) {
       continue;
     }
     const float off =
@@ -4154,7 +4171,8 @@ bool knockStackedBox(const Item& ball) {
   }
   if (struck == nullptr) return false;
   struck->vx = ball.vx > 0 ? STACK_KNOCK_SPEED : -STACK_KNOCK_SPEED;
-  struck->knocked = true;
+  // Only one knocked out of a stack goes through direction blocks.
+  struck->knocked = stackedBox(*struck);
   struck->thrown = false;
   audioPlayTone(250, 60);
   return true;
@@ -4237,7 +4255,7 @@ void updateItems(const Player& p, Gorilla* gorillas, Status& st, uint32_t now,
     }
 
     if (it.thrown) itemCollects(it, st, now, screenH);
-    if (it.thrown && itemHitsEnemy(it, gorillas)) {
+    if (it.thrown && itemHitsEnemy(it, gorillas, screenH)) {
       it.thrown = false;
       it.vx = -it.vx * ITEM_BOUNCE;
     }

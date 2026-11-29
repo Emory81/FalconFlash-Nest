@@ -250,9 +250,12 @@ nest in its main map or a sublevel.
   egg it hits cracks open instead.
 - A tennis ball that hits a cardboard box in a stack knocks that box out of it,
   the way the ball was going. The knocked box slides through direction blocks.
+- A tennis ball also pushes along a single cardboard box that is sitting still.
 - Gorillas stack too: draw them above each other. The bottom one walks and
-  carries the rest. A thrown cardboard box that hits a gorilla in a stack knocks
-  it off, stunned, the way the box was going, and those above drop.
+  carries the rest.
+- A thrown cardboard box knocks a gorilla off whatever it is standing on,
+  stunned, the way the box was going; any gorillas on it drop. With a block
+  right above its head, it is shoved one block along instead.
 - Cardboard boxes, keys and gorillas fit in a space one block wide or high. One
   with its middle over a one-block hole drops in (a gorilla only if the hole has
   a floor).

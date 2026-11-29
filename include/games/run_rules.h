@@ -30,8 +30,8 @@ inline uint8_t wrap(int tile) {
 
 // Rows each frame.
 inline float levelSpeed(uint16_t level) {
-  const float speed = 0.12f + 0.005f * level;
-  return speed < 0.19f ? speed : 0.19f;
+  const float speed = 0.17f + 0.007f * level;
+  return speed < 0.25f ? speed : 0.25f;
 }
 
 // True if there is floor under `across` (0 up to RING) at `row`. Feet a little

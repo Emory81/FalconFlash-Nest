@@ -33,7 +33,7 @@ constexpr float PLAYER_Z = 3.0f;
 constexpr float HALF = run::WIDTH / 2.0f;
 constexpr uint8_t FAR_ROWS = 16;  // drawn ahead of the runner
 
-constexpr float STEP = 0.17f;          // tiles sideways each frame
+constexpr float STEP = 0.22f;          // tiles sideways each frame
 constexpr float JUMP_HEIGHT = 1.25f;   // tiles
 constexpr uint8_t COYOTE_FRAMES = 3;   // jump just after an edge still counts
 constexpr uint8_t BUFFER_FRAMES = 5;   // and so does one just before landing

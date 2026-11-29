@@ -251,6 +251,9 @@ nest in its main map or a sublevel.
 - Gorillas stack too: draw them above each other. The bottom one walks and
   carries the rest. A thrown cardboard box that hits a gorilla in a stack knocks
   it off, stunned, the way the box was going, and those above drop.
+- Cardboard boxes, keys and gorillas fit in a space one block wide or high. One
+  with its middle over a one-block hole drops in (a gorilla only if the hole has
+  a floor).
 - Every direction block holds them up, whichever way its arrow points.
 - One that falls down a pit is gone until the level restarts.
 

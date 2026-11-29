@@ -101,6 +101,9 @@ constexpr int16_t FALL_RESET_DEPTH = 120;
 constexpr int16_t GORILLA_W = 23;
 constexpr int16_t GORILLA_H = 20;
 constexpr int16_t GORILLA_SINK = 0;
+// What has to fit when it drops: a block, less than it is drawn.
+constexpr int16_t GORILLA_BODY = 16;
+constexpr float GORILLA_INSET = (GORILLA_W - GORILLA_BODY) / 2.0f;
 constexpr int16_t PATROL_RANGE = 6 * TILE;  // blocks each way from home
 constexpr float PATROL_SPEED = 1.1f;
 constexpr float CHASE_SPEED = 1.6f;
@@ -403,7 +406,8 @@ struct Mage {
   bool counted;  // its death has been dealt with
 };
 
-constexpr int16_t KEY_W = 25;  // super/key.rgb565
+constexpr int16_t KEY_W = 16;  // its body, a block wide, so it fits in one
+constexpr int16_t KEY_ART_W = 25;  // super/key.rgb565, hanging over each side
 constexpr int16_t KEY_H = 16;
 constexpr int16_t LOCK_H = 25;  // super/lock.rgb565, a tile wide
 // The bottom 16 rows are the lock's block; the shackle above them spills onto
@@ -1841,16 +1845,16 @@ void drawMage(TFT_eSPI& d, const Mage& m, int16_t mx) {
                glow, m.facingRight, MAGE_GLOW_H, 1);
   }
   if (m.hasKey) {  // held up over its head, fading along with it
-    const int16_t keyLeft = mx + (MAGE_W - KEY_W) / 2;
+    const int16_t keyLeft = mx + (MAGE_W - KEY_ART_W) / 2;
     const int16_t keyTop = top - KEY_H + 2;
     if (m.state == MageState::Here) {
-      drawScaled(d, keyLeft, keyTop, KEY_W, KEY_H, sfbKey, m.facingRight,
+      drawScaled(d, keyLeft, keyTop, KEY_ART_W, KEY_H, sfbKey, m.facingRight,
                  KEY_H, 1);
     } else {
       const int done = MAGE_FADE_TICKS - m.timer;
       const int shown =
           m.state == MageState::FadeIn ? done : MAGE_FADE_TICKS - done;
-      drawDissolved(d, keyLeft, keyTop, KEY_W, KEY_H, sfbKey, m.facingRight,
+      drawDissolved(d, keyLeft, keyTop, KEY_ART_W, KEY_H, sfbKey, m.facingRight,
                     shown * 16 / MAGE_FADE_TICKS);
     }
   }
@@ -1973,8 +1977,9 @@ void drawFrame(TFT_eSPI& d, const Player& p, const Gorilla* gorillas,
   for (const auto& b : blasts) drawBlast(d, b, cameraX);
   for (const auto& k : keys) {
     if (!k.active) continue;
-    drawScaled(d, static_cast<int16_t>(k.x) - cameraX,
-               static_cast<int16_t>(k.y) - KEY_H, KEY_W, KEY_H, sfbKey, false,
+    drawScaled(d, static_cast<int16_t>(k.x) - cameraX -
+                      (KEY_ART_W - KEY_W) / 2,
+               static_cast<int16_t>(k.y) - KEY_H, KEY_ART_W, KEY_H, sfbKey, false,
                KEY_H, 1);
   }
 
@@ -2033,7 +2038,7 @@ void drawFrame(TFT_eSPI& d, const Player& p, const Gorilla* gorillas,
   if (gKeysHeld > 0 && !hud.blink) {  // a key rides on the bird's back
     drawScaled(d,
                static_cast<int16_t>(p.x) - cameraX + (p.facingRight ? -16 : 7),
-               static_cast<int16_t>(p.y) - (p.ducking ? 18 : 24), KEY_W, KEY_H,
+               static_cast<int16_t>(p.y) - (p.ducking ? 18 : 24), KEY_ART_W, KEY_H,
                sfbKey, !p.facingRight, KEY_H, 1);
   }
   if (!hud.blink) {
@@ -2339,6 +2344,46 @@ bool areaFilled(float x, float y, int16_t w, int16_t h, int16_t screenH) {
   return false;
 }
 
+// A box or key (a block wide, left side x, bottom y) with its middle over a
+// one-block hole lines up with it, so that it drops in. True if it did.
+bool slipIntoHole(float& x, float y, int16_t screenH) {
+  const int16_t col = columnAt(x + TILE / 2.0f);
+  if (fabsf(x - col * TILE) < 0.01f) return false;  // lined up already
+  const auto ground = [&](int16_t c) {
+    const float top = surfaceBelow(c * TILE, TILE, y, 4.0f, screenH);
+    return top >= 0 && top < y + 4.0f;
+  };
+  const auto side = [&](int16_t c) {
+    return ground(c) || areaFilled(c * TILE, y, TILE, TILE, screenH);
+  };
+  if (ground(col) || !side(col - 1) || !side(col + 1)) return false;
+  x = col * TILE;
+  return true;
+}
+
+// The same for a gorilla standing or sliding over a hole that has a floor: it
+// still never steps into a bottomless one.
+void gorillaIntoHole(Gorilla& a, int16_t screenH) {
+  const int16_t col = columnAt(a.x + GORILLA_W / 2.0f);
+  const int16_t under = a.homeRow - 1;
+  const auto filled = [&](int16_t c, int16_t row) {
+    return solidTile(c, row) || boxAt(c, row, screenH);
+  };
+  if (filled(col, under) || filled(col, a.homeRow) ||
+      !(filled(col - 1, under) || filled(col - 1, a.homeRow)) ||
+      !(filled(col + 1, under) || filled(col + 1, a.homeRow))) {
+    return;
+  }
+  for (int16_t row = under - 1; row >= 0; --row) {
+    if (!filled(col, row)) continue;
+    a.x = col * TILE - GORILLA_INSET;
+    a.falling = true;
+    a.vy = 0;
+    a.knockVx = 0;
+    return;
+  }
+}
+
 // How many gorillas are piled on gorilla i.
 uint8_t gorillasAbove(const Gorilla* g, uint8_t i, uint8_t depth = 0) {
   uint8_t most = 0;
@@ -2382,7 +2427,8 @@ void fallGorilla(Gorilla* g, uint8_t i, int16_t screenH) {
   if (a.knockVx != 0) {
     const float x = a.x + a.knockVx;
     if (x >= 0 && x + GORILLA_W <= worldW() &&
-        !areaFilled(x, a.y, GORILLA_W, GORILLA_H, screenH)) {
+        !areaFilled(x + GORILLA_INSET, a.y, GORILLA_BODY, GORILLA_BODY,
+                    screenH)) {
       a.x = x;
     } else {
       a.knockVx = 0;
@@ -2407,8 +2453,9 @@ void fallGorilla(Gorilla* g, uint8_t i, int16_t screenH) {
     return;
   }
   // The highest tile or box under it that it has not already fallen past.
-  const int16_t left = columnAt(a.x);
-  const int16_t right = columnAt(a.x + GORILLA_W - 0.01f);
+  const int16_t left = columnAt(a.x + GORILLA_INSET);
+  const int16_t right =
+      columnAt(a.x + GORILLA_INSET + GORILLA_BODY - 0.01f);
   for (int16_t row = MAX_ROWS - 1; row >= 0; --row) {
     const float top = rowTop(row, screenH);
     if (top < prevY - 4.0f || top > a.y) continue;
@@ -2507,6 +2554,7 @@ void updateGorillas(Gorilla* g, Player& p, int16_t screenH) {
         if (a.y >= a.groundY) {
           a.y = a.groundY;
           a.vy = 0;
+          gorillaIntoHole(a, screenH);
         }
       }
     }
@@ -3364,6 +3412,7 @@ void updateKeys(const Player& p, Gorilla* gorillas, int16_t screenW,
       k.vy = 0;
       k.vx = k.vx > 0 ? max(0.0f, k.vx - ITEM_FRICTION)
                       : min(0.0f, k.vx + ITEM_FRICTION);
+      if (slipIntoHole(k.x, k.y, screenH)) k.vx = 0;
     }
     if (k.y > screenH + FALL_RESET_DEPTH) {
       k.x = k.homeX;
@@ -4169,6 +4218,10 @@ void updateItems(const Player& p, Gorilla* gorillas, Status& st, uint32_t now,
       it.vx = it.vx > 0 ? max(0.0f, it.vx - ITEM_FRICTION)
                         : min(0.0f, it.vx + ITEM_FRICTION);
       if (it.vx == 0) it.thrown = it.knocked = false;
+      if (it.kind == ItemKind::Cardboard &&
+          slipIntoHole(it.x, it.y, screenH)) {
+        it.vx = 0;
+      }
     }
     if (it.y > screenH + FALL_RESET_DEPTH) {
       it.state = ItemState::None;  // lost down a pit

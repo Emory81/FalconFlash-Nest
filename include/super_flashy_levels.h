@@ -12,7 +12,8 @@ struct Level {
   uint8_t gorillaCount;
   const int16_t (*boxes)[3];        // {x px, bottom px above the map bottom,
                                     //  0 brick / 1 mystery / 2 magic bean
-                                    //  / 3 coin brick}
+                                    //  / 3 coin brick / 4 on: mystery
+                                    //  box with a chosen thing inside}
   uint16_t boxCount;
   const int16_t (*foxes)[2];        // {column, row}
   uint8_t foxCount;
@@ -39,24 +40,28 @@ struct Level {
   const int16_t (*items)[3];        // {column, row, 0 box / 1 tennis ball}
   uint8_t itemCount;
   const int16_t (*loose)[3];        // {column, row, 0 red egg / 1 blue
-                                    //  / 2 rotten egg / 3 rat}
+                                    //  / 2 rotten egg / 3 rat
+                                    //  / 4 pocket watch}
   uint16_t looseCount;
   const int16_t (*frogs)[2];        // glow frogs {column, row}
   uint8_t frogCount;
+  const int16_t (*mages)[2];        // MagiCcoons {column, row}
+  uint8_t mageCount;
 };
 
-constexpr uint8_t LEVEL_MAX_GORILLAS = 12;
+constexpr uint8_t LEVEL_MAX_GORILLAS = 13;
 constexpr uint16_t LEVEL_MAX_BOXES = 326;
 // Most in one map: boxes that give something out (not plain bricks),
 // plus placed eggs and rats.
-constexpr uint16_t LEVEL_MAX_SPECIALS = 83;
+constexpr uint16_t LEVEL_MAX_SPECIALS = 84;
 constexpr uint8_t LEVEL_MAX_FOXES = 5;
-constexpr uint8_t LEVEL_MAX_FROGS = 2;
+constexpr uint8_t LEVEL_MAX_FROGS = 4;
+constexpr uint8_t LEVEL_MAX_MAGES = 1;
 constexpr int16_t LEVEL_MAX_ROWS = 32;
 constexpr uint8_t LEVEL_MAX_NESTS = 1;
 constexpr uint8_t LEVEL_MAX_GOLDS = 3;
 constexpr uint8_t LEVEL_MAX_INFINITIES = 1;
-constexpr uint16_t LEVEL_MAX_COINS = 137;
+constexpr uint16_t LEVEL_MAX_COINS = 161;
 constexpr uint8_t LEVEL_MAX_GREENS = 7;
 constexpr uint8_t LEVEL_MAX_ITEMS = 5;
 
@@ -65,44 +70,44 @@ constexpr uint32_t LEVEL1_SOLID[] = {
     0x100u, 0x101u, 0x101u, 0x101u, 0x100u, 0x100u, 0x100u, 0x100u,
     0x100u, 0x100u, 0x100u, 0x100u, 0x101u, 0x200u, 0x200u, 0x200u,
     0x100u, 0x100u, 0x100u, 0x900u, 0x900u, 0x900u, 0x900u, 0x900u,
-    0x101u, 0x1u, 0x101u, 0x10100u, 0x10100u, 0x10100u, 0x10100u, 0x10100u,
-    0x10100u, 0x100u, 0x100u, 0x100u, 0x100u, 0x10100u, 0x10100u, 0x10100u,
+    0x101u, 0x2000001u, 0x1000101u, 0x810100u, 0x810100u, 0x410100u, 0x410100u, 0x810100u,
+    0x810100u, 0x1000100u, 0x2000100u, 0x100u, 0x100u, 0x10100u, 0x10100u, 0x10100u,
     0x10100u, 0x10004u, 0x11004u, 0x1004u, 0x1100u, 0x1100u, 0x11100u, 0x11100u,
     0x11100u, 0x1010u, 0x1010u, 0x10u, 0x100u, 0x100u, 0x100u, 0x100u,
     0x100u, 0x10100u, 0x10000u, 0x10000u, 0x20000u, 0x2040Cu, 0x20404u, 0x20504u,
     0x20504u, 0x20504u, 0x20904u, 0x20904u, 0x20904u, 0x100104u, 0x100104u, 0x100104u,
     0x100104u, 0x100104u, 0x100904u, 0x108904u, 0x108904u, 0x8904u, 0x8904u, 0x8904u,
     0x904u, 0x904u, 0x1104u, 0x1104u, 0x11FCu, 0x0u, 0x0u, 0x0u,
-    0x0u, 0x0u, 0x0u, 0x0u, 0x100u, 0x102u, 0x102u, 0x11102u,
+    0x0u, 0x0u, 0x0u, 0x0u, 0x100u, 0x102u, 0x1102u, 0x11102u,
     0x11102u, 0x11102u, 0x11100u, 0x10100u, 0x10110u, 0x110u, 0x2110u, 0x2110u,
-    0x2100u, 0x2100u, 0x2100u, 0x2000u, 0x2084u, 0x2084u, 0x2084u, 0x2000u,
+    0x2100u, 0x2100u, 0x2100u, 0x42000u, 0x42084u, 0x42084u, 0x42084u, 0x42000u,
     0x2100u, 0x2100u, 0x2100u, 0x2100u, 0x2100u, 0x2100u, 0x12104u, 0x12104u,
     0x10104u, 0x10104u, 0x10104u, 0x10104u, 0x10084u, 0x10084u, 0x10084u, 0x10104u,
-    0x10104u, 0x10104u, 0x12104u, 0x12104u, 0x217Cu, 0x2040u, 0x2140u, 0x2140u,
+    0x10104u, 0x10104u, 0x10104u, 0x12104u, 0x1217Cu, 0x2040u, 0x2140u, 0x2140u,
     0x2040u,
 };
 constexpr uint32_t LEVEL1_DECOR[] = {
-    0xFFu, 0xFEu, 0xFAu, 0xFEu, 0xFFu, 0xFFu, 0xFFu, 0xFFu,
+    0xFEu, 0xFEu, 0xFAu, 0xFEu, 0xFEu, 0xFFu, 0xFFu, 0xFFu,
     0xFFu, 0xFFu, 0xFFu, 0xFFu, 0xFEu, 0x1FFu, 0x1FFu, 0x1FFu,
     0xFFu, 0xFFu, 0xFFu, 0xFFu, 0x6FFu, 0x6FFu, 0x6FFu, 0xFFu,
     0x0u, 0x0u, 0x0u, 0xFFu, 0xFFu, 0xFFu, 0xFFu, 0xFFu,
     0xFFu, 0xFFu, 0xFFu, 0xFFu, 0xFFu, 0xFFu, 0xFFu, 0xFFu,
     0xFFu, 0x3u, 0x3u, 0x3u, 0xFFu, 0xFFu, 0xFFu, 0xFFu,
     0xFFu, 0xEFu, 0xEFu, 0xEFu, 0xFFu, 0xFFu, 0xFFu, 0xFFu,
-    0xFBu, 0xFBu, 0x0u, 0x0u, 0x0u, 0x3u, 0x3FBu, 0x2FBu,
-    0x2FBu, 0x2FBu, 0x6FBu, 0x6FBu, 0x6FBu, 0x6FBu, 0xFBu, 0xFBu,
-    0xFBu, 0x6FBu, 0x6FBu, 0x76FBu, 0x76FBu, 0x76FBu, 0x76FBu, 0x76FBu,
+    0xFBu, 0xFBu, 0x0u, 0x0u, 0x0u, 0x3u, 0x103FBu, 0x102FBu,
+    0x102FBu, 0x102FBu, 0x6FBu, 0x6FBu, 0x6FBu, 0x6FBu, 0x6FBu, 0x6FBu,
+    0x6FBu, 0x6FBu, 0x6FBu, 0x76FBu, 0x76FBu, 0x76FBu, 0x76FBu, 0x76FBu,
     0x6FBu, 0x6FBu, 0xEFBu, 0xEFBu, 0xE03u, 0x0u, 0x0u, 0x0u,
     0x0u, 0x0u, 0x0u, 0x0u, 0x0u, 0xFDu, 0xFDu, 0xEFDu,
-    0xEEFDu, 0xEEFDu, 0xEEFFu, 0xFEFFu, 0xEFu, 0xEFu, 0x1EEFu, 0x1EEFu,
-    0x1EFFu, 0x1EFFu, 0x1EFFu, 0x1000u, 0x1F7Bu, 0x1F7Bu, 0x1F7Bu, 0x1000u,
+    0xEEFDu, 0xEEFDu, 0xEEFFu, 0xFEFFu, 0xEFu, 0xEFu, 0xEFu, 0x1EEFu,
+    0x1EFFu, 0x1EFFu, 0x1EFFu, 0x1000u, 0x3DF7Bu, 0x3DF7Bu, 0x3DF7Bu, 0x1000u,
     0x1EFFu, 0x1EFFu, 0x1EFFu, 0x1EFFu, 0x1EFFu, 0x1EFFu, 0x1EFBu, 0x1EFBu,
-    0xFEFBu, 0xFEFBu, 0xFEFBu, 0xFEFBu, 0xFF7Bu, 0xFE7Bu, 0xFF7Bu, 0xFEFBu,
-    0xFEFBu, 0xFEFBu, 0x1EFBu, 0x1EFBu, 0x1E03u, 0x1E83u, 0x1E83u, 0x1E83u,
+    0xFEFBu, 0xFEFBu, 0xFEFBu, 0xFEFBu, 0xFF7Bu, 0xFF7Bu, 0xFF7Bu, 0xFEFBu,
+    0xFEFBu, 0xFEFBu, 0xFEFBu, 0x1EFBu, 0x1E03u, 0x1E83u, 0x1E83u, 0x1E83u,
     0x1F83u,
 };
 constexpr int16_t LEVEL1_GORILLAS[][3] = {{33, 9, 0}, {47, 9, 1}, {68, 12, 0}, {74, 12, 0}};
-constexpr int16_t LEVEL1_BOXES[][3] = {{32, 32, 2}, {96, 192, 0}, {112, 192, 1}, {128, 192, 0}, {320, 240, 0}, {336, 240, 1}, {352, 240, 0}, {448, 208, 0}, {464, 208, 0}, {480, 208, 0}, {496, 208, 1}, {512, 208, 0}, {752, 304, 1}, {784, 128, 0}, {800, 128, 0}, {816, 128, 0}, {816, 192, 1}, {832, 192, 0}, {896, 32, 0}, {912, 32, 0}, {928, 32, 0}, {944, 32, 0}, {960, 32, 0}, {960, 256, 0}, {976, 64, 0}, {976, 80, 0}, {976, 96, 0}, {976, 112, 0}, {976, 128, 0}, {976, 144, 0}, {976, 256, 0}, {1104, 176, 0}, {1120, 176, 1}, {1136, 176, 1}, {1152, 176, 1}, {1168, 176, 0}, {1232, 320, 0}, {1248, 320, 0}, {1984, 304, 2}, {2112, 112, 0}, {2128, 32, 0}, {2128, 64, 0}, {2128, 80, 0}, {2128, 128, 0}, {2144, 32, 0}, {2144, 64, 0}, {2144, 80, 0}, {2160, 32, 0}, {2160, 64, 0}, {2160, 80, 0}, {2176, 32, 0}, {2176, 48, 0}, {2176, 64, 0}, {2176, 80, 0}, {2176, 256, 1}};
+constexpr int16_t LEVEL1_BOXES[][3] = {{0, 0, 0}, {32, 32, 2}, {64, 0, 0}, {96, 192, 0}, {112, 192, 9}, {128, 192, 0}, {320, 240, 0}, {336, 240, 4}, {352, 240, 0}, {448, 208, 0}, {464, 208, 0}, {480, 208, 0}, {496, 208, 1}, {512, 208, 0}, {752, 304, 13}, {784, 128, 0}, {800, 128, 0}, {816, 128, 0}, {816, 192, 10}, {832, 192, 0}, {896, 32, 0}, {912, 32, 0}, {928, 32, 0}, {944, 32, 0}, {960, 32, 0}, {960, 256, 0}, {976, 64, 0}, {976, 80, 0}, {976, 96, 0}, {976, 112, 0}, {976, 128, 0}, {976, 144, 0}, {976, 256, 0}, {1104, 176, 0}, {1120, 176, 1}, {1136, 176, 1}, {1152, 176, 1}, {1168, 176, 0}, {1232, 320, 0}, {1248, 320, 0}, {2000, 304, 2}, {2112, 112, 0}, {2128, 32, 0}, {2128, 64, 0}, {2128, 80, 0}, {2128, 128, 0}, {2144, 32, 0}, {2144, 64, 0}, {2144, 80, 0}, {2160, 32, 0}, {2160, 64, 0}, {2160, 80, 0}, {2176, 32, 0}, {2176, 64, 0}, {2176, 80, 0}, {2176, 256, 7}};
 constexpr int16_t LEVEL1_FOXES[][2] = {{47, 13}, {111, 14}};
 constexpr int16_t LEVEL1_NESTS[][2] = {{125, 8}};
 constexpr uint32_t LEVEL1_ARROWS[][4] = {
@@ -112,9 +117,9 @@ constexpr uint32_t LEVEL1_ARROWS[][4] = {
     {0x0u, 0x0u, 0x0u, 0x0u}, {0x0u, 0x0u, 0x0u, 0x0u}, {0x0u, 0x0u, 0x0u, 0x0u}, {0x0u, 0x0u, 0x0u, 0x0u},
     {0x0u, 0x0u, 0x0u, 0x0u}, {0x0u, 0x0u, 0x0u, 0x0u}, {0x0u, 0x0u, 0x0u, 0x0u}, {0x0u, 0x0u, 0x0u, 0x0u},
     {0x0u, 0x0u, 0x0u, 0x0u}, {0x0u, 0x0u, 0x0u, 0x0u}, {0x0u, 0x0u, 0x0u, 0x0u}, {0x0u, 0x0u, 0x0u, 0x0u},
-    {0x0u, 0x0u, 0x0u, 0x0u}, {0x0u, 0x0u, 0x0u, 0x0u}, {0x0u, 0x0u, 0x0u, 0x0u}, {0x0u, 0x0u, 0x0u, 0x0u},
-    {0x0u, 0x0u, 0x0u, 0x0u}, {0x0u, 0x0u, 0x0u, 0x0u}, {0x0u, 0x0u, 0x0u, 0x0u}, {0x0u, 0x0u, 0x0u, 0x0u},
-    {0x0u, 0x0u, 0x0u, 0x0u}, {0x0u, 0x0u, 0x0u, 0x0u}, {0x0u, 0x0u, 0x0u, 0x0u}, {0x0u, 0x0u, 0x0u, 0x0u},
+    {0x0u, 0x0u, 0x0u, 0x0u}, {0x0u, 0x0u, 0x2000000u, 0x0u}, {0x0u, 0x0u, 0x1000000u, 0x0u}, {0x0u, 0x0u, 0x800000u, 0x0u},
+    {0x0u, 0x0u, 0x800000u, 0x0u}, {0x0u, 0x0u, 0x400000u, 0x0u}, {0x0u, 0x0u, 0x400000u, 0x0u}, {0x0u, 0x0u, 0x800000u, 0x0u},
+    {0x0u, 0x0u, 0x800000u, 0x0u}, {0x0u, 0x0u, 0x1000000u, 0x0u}, {0x0u, 0x0u, 0x2000000u, 0x0u}, {0x0u, 0x0u, 0x0u, 0x0u},
     {0x0u, 0x0u, 0x0u, 0x0u}, {0x0u, 0x0u, 0x0u, 0x0u}, {0x0u, 0x0u, 0x0u, 0x0u}, {0x0u, 0x0u, 0x0u, 0x0u},
     {0x0u, 0x0u, 0x0u, 0x0u}, {0x0u, 0x0u, 0x10000u, 0x0u}, {0x0u, 0x0u, 0x10000u, 0x0u}, {0x0u, 0x0u, 0x0u, 0x0u},
     {0x0u, 0x0u, 0x0u, 0x0u}, {0x0u, 0x0u, 0x0u, 0x0u}, {0x0u, 0x0u, 0x10000u, 0x0u}, {0x0u, 0x0u, 0x10000u, 0x0u},
@@ -132,14 +137,14 @@ constexpr uint32_t LEVEL1_ARROWS[][4] = {
     {0x0u, 0x0u, 0x0u, 0x0u}, {0x0u, 0x0u, 0x0u, 0x0u}, {0x0u, 0x0u, 0x0u, 0x0u}, {0x0u, 0x0u, 0x0u, 0x0u},
     {0x0u, 0x0u, 0x0u, 0x0u}, {0x0u, 0x0u, 0x0u, 0x0u}, {0x0u, 0x0u, 0x0u, 0x0u}, {0x0u, 0x0u, 0x0u, 0x0u},
     {0x0u, 0x0u, 0x0u, 0x0u}, {0x0u, 0x0u, 0x0u, 0x0u}, {0x0u, 0x0u, 0x0u, 0x0u}, {0x0u, 0x0u, 0x0u, 0x0u},
+    {0x0u, 0x0u, 0x0u, 0x0u}, {0x0u, 0x0u, 0x0u, 0x0u}, {0x0u, 0x0u, 0x0u, 0x0u}, {0x0u, 0x0u, 0x40000u, 0x0u},
+    {0x0u, 0x0u, 0x40000u, 0x0u}, {0x0u, 0x0u, 0x40000u, 0x0u}, {0x0u, 0x0u, 0x40000u, 0x0u}, {0x0u, 0x0u, 0x40000u, 0x0u},
+    {0x0u, 0x0u, 0x0u, 0x0u}, {0x0u, 0x0u, 0x0u, 0x0u}, {0x0u, 0x0u, 0x0u, 0x0u}, {0x0u, 0x0u, 0x0u, 0x0u},
+    {0x0u, 0x0u, 0x0u, 0x0u}, {0x0u, 0x0u, 0x2000u, 0x0u}, {0x0u, 0x0u, 0x2000u, 0x0u}, {0x0u, 0x0u, 0x2000u, 0x0u},
     {0x0u, 0x0u, 0x0u, 0x0u}, {0x0u, 0x0u, 0x0u, 0x0u}, {0x0u, 0x0u, 0x0u, 0x0u}, {0x0u, 0x0u, 0x0u, 0x0u},
     {0x0u, 0x0u, 0x0u, 0x0u}, {0x0u, 0x0u, 0x0u, 0x0u}, {0x0u, 0x0u, 0x0u, 0x0u}, {0x0u, 0x0u, 0x0u, 0x0u},
-    {0x0u, 0x0u, 0x0u, 0x0u}, {0x0u, 0x0u, 0x0u, 0x0u}, {0x0u, 0x0u, 0x0u, 0x0u}, {0x0u, 0x0u, 0x0u, 0x0u},
-    {0x0u, 0x0u, 0x0u, 0x0u}, {0x0u, 0x0u, 0x0u, 0x0u}, {0x0u, 0x0u, 0x0u, 0x0u}, {0x0u, 0x0u, 0x0u, 0x0u},
-    {0x0u, 0x0u, 0x0u, 0x0u}, {0x0u, 0x0u, 0x0u, 0x0u}, {0x0u, 0x0u, 0x0u, 0x0u}, {0x0u, 0x0u, 0x0u, 0x0u},
-    {0x0u, 0x0u, 0x0u, 0x0u}, {0x0u, 0x0u, 0x0u, 0x0u}, {0x0u, 0x0u, 0x0u, 0x0u}, {0x0u, 0x0u, 0x0u, 0x0u},
-    {0x0u, 0x0u, 0x0u, 0x0u}, {0x0u, 0x0u, 0x0u, 0x0u}, {0x0u, 0x0u, 0x0u, 0x0u}, {0x0u, 0x0u, 0x0u, 0x0u},
-    {0x8u, 0x0u, 0x0u, 0x0u}, {0x0u, 0x0u, 0x40u, 0x0u}, {0x0u, 0x0u, 0x0u, 0x0u}, {0x0u, 0x0u, 0x0u, 0x0u},
+    {0x0u, 0x0u, 0x0u, 0x0u}, {0x0u, 0x0u, 0x0u, 0x0u}, {0x0u, 0x0u, 0x0u, 0x0u}, {0x0u, 0x0u, 0x2000u, 0x0u},
+    {0x8u, 0x0u, 0x2000u, 0x0u}, {0x0u, 0x0u, 0x2040u, 0x0u}, {0x0u, 0x0u, 0x0u, 0x0u}, {0x0u, 0x0u, 0x0u, 0x0u},
     {0x0u, 0x0u, 0x0u, 0x0u},
 };
 constexpr int16_t LEVEL1_GOLDS[][2] = {{50, 6}, {73, 5}, {109, 4}};
@@ -165,14 +170,14 @@ constexpr uint32_t LEVEL1_GRASSY[] = {
 };
 constexpr int16_t LEVEL1_SPOTS[][3] = {{2, -1, 1}};
 constexpr int16_t LEVEL1_INFINITIES[][2] = {{0, 0}};
-constexpr int16_t LEVEL1_COINS[][2] = {{45, 23}, {47, 22}, {47, 24}, {49, 23}, {79, 20}, {122, 19}, {123, 19}, {125, 19}, {126, 19}, {133, 3}, {134, 3}, {135, 3}};
+constexpr int16_t LEVEL1_COINS[][2] = {{1, 1}, {1, 24}, {1, 25}, {2, 1}, {3, 1}, {3, 24}, {3, 25}, {12, 1}, {14, 11}, {21, 9}, {21, 10}, {21, 25}, {22, 25}, {23, 22}, {23, 25}, {24, 1}, {24, 23}, {24, 25}, {25, 1}, {25, 24}, {26, 1}, {26, 21}, {26, 25}, {27, 22}, {27, 24}, {27, 25}, {28, 14}, {28, 15}, {28, 24}, {28, 25}, {29, 14}, {29, 15}, {29, 23}, {29, 24}, {29, 25}, {30, 14}, {30, 15}, {30, 23}, {30, 24}, {30, 25}, {31, 14}, {31, 15}, {31, 24}, {31, 25}, {32, 14}, {32, 15}, {32, 22}, {32, 24}, {32, 25}, {33, 21}, {33, 25}, {34, 24}, {35, 23}, {35, 25}, {36, 22}, {36, 25}, {37, 25}, {38, 25}, {39, 18}, {40, 18}, {41, 4}, {41, 5}, {41, 6}, {41, 7}, {42, 3}, {42, 8}, {43, 4}, {43, 5}, {43, 6}, {43, 7}, {46, 23}, {47, 22}, {47, 24}, {48, 23}, {64, 4}, {64, 5}, {64, 6}, {66, 5}, {67, 5}, {68, 4}, {68, 5}, {68, 6}, {69, 4}, {69, 5}, {69, 6}, {70, 5}, {70, 9}, {70, 10}, {71, 5}, {71, 9}, {71, 10}, {72, 9}, {72, 10}, {72, 21}, {73, 22}, {74, 21}, {75, 5}, {76, 5}, {77, 4}, {77, 5}, {77, 6}, {77, 13}, {78, 4}, {78, 5}, {78, 6}, {79, 5}, {79, 20}, {81, 4}, {81, 5}, {81, 6}, {95, 2}, {95, 3}, {97, 17}, {97, 18}, {98, 17}, {98, 18}, {108, 20}, {108, 21}, {108, 22}, {109, 9}, {109, 10}, {109, 11}, {109, 20}, {109, 21}, {109, 22}, {110, 20}, {110, 21}, {110, 22}, {119, 10}, {120, 3}, {120, 10}, {121, 10}, {121, 11}, {122, 3}, {122, 12}, {123, 13}, {123, 19}, {124, 3}, {124, 13}, {124, 19}, {124, 25}, {125, 12}, {125, 13}, {125, 25}, {126, 3}, {126, 13}, {126, 19}, {126, 25}, {127, 13}, {127, 19}, {128, 3}, {128, 12}, {129, 10}, {129, 11}, {130, 3}, {130, 10}, {131, 10}, {133, 3}, {134, 3}, {135, 3}, {136, 3}};
 constexpr int16_t LEVEL1_GREENS[][2] = {{47, 23}};
 constexpr uint32_t LEVEL1_YELLOW[] = {
     0x0u, 0x0u, 0x0u, 0x0u, 0x0u, 0x0u, 0x0u, 0x0u,
     0x0u, 0x0u, 0x0u, 0x0u, 0x0u, 0x0u, 0x0u, 0x0u,
     0x0u, 0x0u, 0x0u, 0x0u, 0x0u, 0x0u, 0x0u, 0x0u,
-    0x0u, 0x0u, 0x0u, 0x0u, 0x0u, 0x0u, 0x0u, 0x0u,
-    0x0u, 0x0u, 0x0u, 0x0u, 0x0u, 0x0u, 0x0u, 0x0u,
+    0x0u, 0x2000000u, 0x1000000u, 0x800000u, 0x800000u, 0x400000u, 0x400000u, 0x800000u,
+    0x800000u, 0x1000000u, 0x2000000u, 0x0u, 0x0u, 0x0u, 0x0u, 0x0u,
     0x0u, 0x10000u, 0x10000u, 0x0u, 0x0u, 0x0u, 0x10000u, 0x10000u,
     0x10000u, 0x0u, 0x0u, 0x0u, 0x0u, 0x0u, 0x0u, 0x0u,
     0x0u, 0x0u, 0x0u, 0x0u, 0x0u, 0x0u, 0x0u, 0x0u,
@@ -181,48 +186,49 @@ constexpr uint32_t LEVEL1_YELLOW[] = {
     0x0u, 0x0u, 0x0u, 0x0u, 0x0u, 0x0u, 0x0u, 0x0u,
     0x0u, 0x0u, 0x0u, 0x0u, 0x0u, 0x0u, 0x0u, 0x0u,
     0x0u, 0x0u, 0x0u, 0x0u, 0x0u, 0x0u, 0x0u, 0x0u,
+    0x0u, 0x0u, 0x0u, 0x40000u, 0x40000u, 0x40000u, 0x40000u, 0x40000u,
+    0x0u, 0x0u, 0x0u, 0x0u, 0x0u, 0x2000u, 0x2000u, 0x2000u,
     0x0u, 0x0u, 0x0u, 0x0u, 0x0u, 0x0u, 0x0u, 0x0u,
-    0x0u, 0x0u, 0x0u, 0x0u, 0x0u, 0x0u, 0x0u, 0x0u,
-    0x0u, 0x0u, 0x0u, 0x0u, 0x0u, 0x0u, 0x0u, 0x0u,
-    0x0u, 0x0u, 0x0u, 0x0u, 0x0u, 0x0u, 0x0u, 0x0u,
+    0x0u, 0x0u, 0x0u, 0x2000u, 0x2000u, 0x2000u, 0x0u, 0x0u,
     0x0u,
 };
 constexpr int16_t LEVEL1_ITEMS[][3] = {{0, 0, 0}};
 constexpr int16_t LEVEL1_LOOSE[][3] = {{0, 0, 0}};
 constexpr int16_t LEVEL1_FROGS[][2] = {{0, 0}};
+constexpr int16_t LEVEL1_MAGES[][2] = {{0, 0}};
 
 // level1.txt, sublevel 0
 constexpr uint32_t LEVEL1_SUB0_SOLID[] = {
-    0x1Bu, 0x1Bu, 0x17u, 0x17u, 0x15u, 0x15u, 0x11u, 0x11u,
-    0x11u, 0x19u, 0x1Au, 0x1Eu, 0x1Eu, 0x1Au, 0x10u, 0x10u,
-    0x10u, 0x18u, 0x18u, 0x18u, 0x18u, 0x18u, 0x18u, 0x10u,
+    0x1Fu, 0x1Fu, 0x17u, 0x17u, 0x15u, 0x15u, 0x11u, 0x11u,
+    0x11u, 0x19u, 0x1Bu, 0x1Eu, 0x1Eu, 0x1Au, 0x10u, 0x10u,
+    0x10u, 0x18u, 0x18u, 0x1Cu, 0x18u, 0x18u, 0x18u, 0x10u,
     0x10u, 0x10u, 0x0u, 0x0u, 0x0u, 0x0u,
 };
 constexpr uint32_t LEVEL1_SUB0_DECOR[] = {
     0x0u, 0x0u, 0x8u, 0x8u, 0xAu, 0xAu, 0xEu, 0xEu,
     0xEu, 0x6u, 0x4u, 0x0u, 0x0u, 0x4u, 0xCu, 0xCu,
-    0xCu, 0x4u, 0x4u, 0x4u, 0x0u, 0x0u, 0x0u, 0x0u,
+    0xCu, 0x4u, 0x4u, 0x0u, 0x0u, 0x0u, 0x0u, 0x0u,
     0x0u, 0x0u, 0x0u, 0x0u, 0x0u, 0x0u,
 };
 constexpr int16_t LEVEL1_SUB0_GORILLAS[][3] = {{0, 0, 0}};
-constexpr int16_t LEVEL1_SUB0_BOXES[][3] = {{144, 112, 0}, {160, 112, 0}, {176, 112, 0}, {224, 112, 0}, {240, 112, 1}, {256, 112, 0}, {304, 112, 0}, {320, 112, 0}, {336, 112, 0}};
+constexpr int16_t LEVEL1_SUB0_BOXES[][3] = {{144, 112, 0}, {160, 112, 0}, {176, 112, 0}, {224, 112, 0}, {240, 112, 8}, {256, 112, 0}, {304, 112, 0}, {320, 112, 0}, {336, 112, 0}};
 constexpr int16_t LEVEL1_SUB0_FOXES[][2] = {{0, 0}};
 constexpr int16_t LEVEL1_SUB0_NESTS[][2] = {{0, 0}};
 constexpr uint32_t LEVEL1_SUB0_ARROWS[][4] = {
+    {0x4u, 0x0u, 0x0u, 0x0u}, {0x4u, 0x0u, 0x0u, 0x0u}, {0x0u, 0x0u, 0x0u, 0x0u}, {0x0u, 0x0u, 0x2u, 0x0u},
     {0x0u, 0x0u, 0x0u, 0x0u}, {0x0u, 0x0u, 0x0u, 0x0u}, {0x0u, 0x0u, 0x0u, 0x0u}, {0x0u, 0x0u, 0x0u, 0x0u},
-    {0x0u, 0x0u, 0x0u, 0x0u}, {0x0u, 0x0u, 0x0u, 0x0u}, {0x0u, 0x0u, 0x0u, 0x0u}, {0x0u, 0x0u, 0x0u, 0x0u},
-    {0x0u, 0x0u, 0x0u, 0x0u}, {0x0u, 0x0u, 0x0u, 0x0u}, {0x0u, 0x0u, 0x0u, 0x0u}, {0x0u, 0x0u, 0x0u, 0x0u},
-    {0x0u, 0x0u, 0x0u, 0x0u}, {0x0u, 0x0u, 0x0u, 0x0u}, {0x0u, 0x0u, 0x0u, 0x0u}, {0x0u, 0x0u, 0x0u, 0x0u},
-    {0x0u, 0x0u, 0x0u, 0x0u}, {0x0u, 0x0u, 0x0u, 0x0u}, {0x0u, 0x0u, 0x0u, 0x0u}, {0x0u, 0x0u, 0x0u, 0x0u},
-    {0x0u, 0x0u, 0x0u, 0x0u}, {0x0u, 0x0u, 0x0u, 0x0u}, {0x0u, 0x0u, 0x0u, 0x0u}, {0x0u, 0x0u, 0x0u, 0x0u},
+    {0x0u, 0x0u, 0x0u, 0x0u}, {0x0u, 0x0u, 0x0u, 0x0u}, {0x0u, 0x0u, 0x0u, 0x1u}, {0x0u, 0x0u, 0x8u, 0x0u},
+    {0x0u, 0x0u, 0x8u, 0x0u}, {0x0u, 0x0u, 0x0u, 0x0u}, {0x0u, 0x0u, 0x0u, 0x0u}, {0x0u, 0x0u, 0x0u, 0x0u},
+    {0x0u, 0x0u, 0x0u, 0x0u}, {0x0u, 0x0u, 0x0u, 0x0u}, {0x0u, 0x0u, 0x0u, 0x0u}, {0x0u, 0x0u, 0x0u, 0x4u},
+    {0x0u, 0x0u, 0x0u, 0x8u}, {0x0u, 0x0u, 0x0u, 0x0u}, {0x0u, 0x0u, 0x0u, 0x0u}, {0x0u, 0x0u, 0x0u, 0x0u},
     {0x0u, 0x0u, 0x0u, 0x0u}, {0x0u, 0x0u, 0x0u, 0x0u}, {0x0u, 0x0u, 0x0u, 0x0u}, {0x0u, 0x0u, 0x0u, 0x0u},
     {0x0u, 0x0u, 0x0u, 0x0u}, {0x0u, 0x0u, 0x0u, 0x0u},
 };
 constexpr int16_t LEVEL1_SUB0_GOLDS[][2] = {{0, 0}};
 constexpr uint32_t LEVEL1_SUB0_GRASSY[] = {
-    0x0u, 0x0u, 0x0u, 0x0u, 0x0u, 0x0u, 0x0u, 0x0u,
-    0x0u, 0x0u, 0x0u, 0x0u, 0x0u, 0x0u, 0x0u, 0x0u,
-    0x0u, 0x0u, 0x0u, 0x0u, 0x0u, 0x0u, 0x0u, 0x0u,
+    0x4u, 0x4u, 0x0u, 0x2u, 0x0u, 0x0u, 0x0u, 0x0u,
+    0x0u, 0x0u, 0x1u, 0x8u, 0x8u, 0x0u, 0x0u, 0x0u,
+    0x0u, 0x0u, 0x0u, 0x4u, 0x8u, 0x0u, 0x0u, 0x0u,
     0x0u, 0x0u, 0x0u, 0x0u, 0x0u, 0x0u,
 };
 constexpr int16_t LEVEL1_SUB0_SPOTS[][3] = {{0, 0, 0}};
@@ -238,40 +244,41 @@ constexpr uint32_t LEVEL1_SUB0_YELLOW[] = {
 constexpr int16_t LEVEL1_SUB0_ITEMS[][3] = {{0, 0, 0}};
 constexpr int16_t LEVEL1_SUB0_LOOSE[][3] = {{0, 0, 0}};
 constexpr int16_t LEVEL1_SUB0_FROGS[][2] = {{0, 0}};
+constexpr int16_t LEVEL1_SUB0_MAGES[][2] = {{0, 0}};
 
 // level1.txt, sublevel 1
 constexpr uint32_t LEVEL1_SUB1_SOLID[] = {
-    0x500Cu, 0x500Cu, 0x500Eu, 0x500Eu, 0x500Au, 0x500Au, 0x6008u, 0x600Cu,
-    0x6008u, 0x2008u, 0x2000u, 0x2000u, 0x0u, 0x0u, 0x48u, 0x48u,
-    0x48u, 0x48u, 0x4Cu, 0x204Cu, 0x204Cu, 0x200Cu, 0x200Fu, 0x100Du,
-    0x1009u, 0x5009u, 0x5009u, 0x500Du, 0x480Du, 0x440Du,
+    0x500Cu, 0x580Du, 0x580Eu, 0x580Eu, 0x500Au, 0x700Au, 0x7008u, 0x600Cu,
+    0x6008u, 0x2008u, 0x2000u, 0x2000u, 0x4000u, 0x4000u, 0x48u, 0x48u,
+    0x4Cu, 0x404Cu, 0x4Cu, 0x204Cu, 0x204Cu, 0x200Du, 0x300Fu, 0x100Du,
+    0x1009u, 0x5009u, 0x5809u, 0x580Du, 0x680Du, 0x440Du,
 };
 constexpr uint32_t LEVEL1_SUB1_DECOR[] = {
-    0x2003u, 0x2002u, 0x2000u, 0x2000u, 0x2004u, 0x2004u, 0x4u, 0x0u,
-    0x0u, 0x4000u, 0x4000u, 0x4000u, 0x4000u, 0x4000u, 0x4000u, 0x4000u,
-    0x4000u, 0x4000u, 0x4000u, 0x4000u, 0x4002u, 0x4002u, 0x4000u, 0x6002u,
-    0x6006u, 0x2006u, 0x2006u, 0x2002u, 0x3002u, 0x3802u,
+    0x2003u, 0x2002u, 0x2000u, 0x2000u, 0x2004u, 0x4u, 0x4u, 0x0u,
+    0x0u, 0x4000u, 0x4000u, 0x4000u, 0x0u, 0x0u, 0x4000u, 0x4000u,
+    0x4000u, 0x0u, 0x4000u, 0x4000u, 0x4002u, 0x4002u, 0x4000u, 0x6002u,
+    0x6006u, 0x2006u, 0x2006u, 0x2002u, 0x1002u, 0x3802u,
 };
 constexpr int16_t LEVEL1_SUB1_GORILLAS[][3] = {{0, 0, 0}};
 constexpr int16_t LEVEL1_SUB1_BOXES[][3] = {{0, 0, 0}};
 constexpr int16_t LEVEL1_SUB1_FOXES[][2] = {{0, 0}};
 constexpr int16_t LEVEL1_SUB1_NESTS[][2] = {{25, 4}};
 constexpr uint32_t LEVEL1_SUB1_ARROWS[][4] = {
-    {0x0u, 0x0u, 0x0u, 0x0u}, {0x0u, 0x0u, 0x0u, 0x0u}, {0x0u, 0x0u, 0x0u, 0x0u}, {0x0u, 0x0u, 0x0u, 0x0u},
-    {0x0u, 0x0u, 0x0u, 0x0u}, {0x0u, 0x0u, 0x0u, 0x0u}, {0x0u, 0x0u, 0x0u, 0x0u}, {0x0u, 0x0u, 0x0u, 0x0u},
-    {0x0u, 0x0u, 0x0u, 0x0u}, {0x0u, 0x0u, 0x0u, 0x0u}, {0x0u, 0x0u, 0x0u, 0x0u}, {0x0u, 0x0u, 0x0u, 0x0u},
-    {0x0u, 0x0u, 0x0u, 0x0u}, {0x0u, 0x0u, 0x0u, 0x0u}, {0x0u, 0x0u, 0x40u, 0x0u}, {0x0u, 0x0u, 0x0u, 0x0u},
-    {0x0u, 0x0u, 0x0u, 0x0u}, {0x0u, 0x0u, 0x0u, 0x0u}, {0x0u, 0x0u, 0x0u, 0x0u}, {0x0u, 0x0u, 0x0u, 0x0u},
-    {0x0u, 0x0u, 0x40u, 0x0u}, {0x0u, 0x0u, 0x0u, 0x0u}, {0x0u, 0x0u, 0x0u, 0x0u}, {0x0u, 0x0u, 0x0u, 0x0u},
-    {0x0u, 0x0u, 0x0u, 0x0u}, {0x0u, 0x0u, 0x0u, 0x0u}, {0x0u, 0x0u, 0x0u, 0x0u}, {0x0u, 0x0u, 0x0u, 0x0u},
-    {0x0u, 0x0u, 0x0u, 0x0u}, {0x0u, 0x0u, 0x0u, 0x0u},
+    {0x0u, 0x0u, 0x0u, 0x0u}, {0x4u, 0x0u, 0x0u, 0x801u}, {0x0u, 0x0u, 0x0u, 0x804u}, {0x0u, 0x0u, 0x0u, 0x800u},
+    {0x0u, 0x0u, 0x0u, 0x0u}, {0x2000u, 0x0u, 0x0u, 0x0u}, {0x0u, 0x0u, 0x0u, 0x1000u}, {0x0u, 0x0u, 0x0u, 0x0u},
+    {0x0u, 0x0u, 0x0u, 0x4000u}, {0x0u, 0x0u, 0x0u, 0x0u}, {0x0u, 0x0u, 0x0u, 0x0u}, {0x0u, 0x0u, 0x0u, 0x0u},
+    {0x4000u, 0x0u, 0x0u, 0x0u}, {0x4000u, 0x0u, 0x0u, 0x0u}, {0x0u, 0x0u, 0x40u, 0x0u}, {0x0u, 0x0u, 0x0u, 0x0u},
+    {0x0u, 0x0u, 0x0u, 0x4u}, {0x0u, 0x0u, 0x4000u, 0x4u}, {0x0u, 0x0u, 0x0u, 0x0u}, {0x0u, 0x0u, 0x0u, 0x0u},
+    {0x0u, 0x0u, 0x48u, 0x0u}, {0x0u, 0x0u, 0x8u, 0x1u}, {0x0u, 0x0u, 0x4u, 0x1000u}, {0x0u, 0x0u, 0x0u, 0x0u},
+    {0x0u, 0x0u, 0x0u, 0x0u}, {0x0u, 0x0u, 0x0u, 0x0u}, {0x0u, 0x0u, 0x0u, 0x800u}, {0x0u, 0x0u, 0x0u, 0x800u},
+    {0x0u, 0x0u, 0x0u, 0x2000u}, {0x0u, 0x0u, 0x8u, 0x0u},
 };
 constexpr int16_t LEVEL1_SUB1_GOLDS[][2] = {{0, 0}};
 constexpr uint32_t LEVEL1_SUB1_GRASSY[] = {
-    0x0u, 0x0u, 0x0u, 0x0u, 0x0u, 0x0u, 0x0u, 0x0u,
-    0x0u, 0x0u, 0x0u, 0x0u, 0x0u, 0x0u, 0x40u, 0x0u,
-    0x0u, 0x0u, 0x0u, 0x0u, 0x40u, 0x0u, 0x0u, 0x0u,
-    0x0u, 0x0u, 0x0u, 0x0u, 0x0u, 0x0u,
+    0x0u, 0x804u, 0x804u, 0x800u, 0x0u, 0x2000u, 0x1000u, 0x0u,
+    0x4000u, 0x0u, 0x0u, 0x0u, 0x0u, 0x0u, 0x40u, 0x0u,
+    0x4u, 0x4u, 0x0u, 0x0u, 0x48u, 0x9u, 0x1004u, 0x0u,
+    0x0u, 0x0u, 0x800u, 0x800u, 0x2000u, 0x8u,
 };
 constexpr int16_t LEVEL1_SUB1_SPOTS[][3] = {{17, 7, 2}};
 constexpr int16_t LEVEL1_SUB1_INFINITIES[][2] = {{17, 8}};
@@ -286,17 +293,18 @@ constexpr uint32_t LEVEL1_SUB1_YELLOW[] = {
 constexpr int16_t LEVEL1_SUB1_ITEMS[][3] = {{0, 0, 0}};
 constexpr int16_t LEVEL1_SUB1_LOOSE[][3] = {{0, 0, 0}};
 constexpr int16_t LEVEL1_SUB1_FROGS[][2] = {{0, 0}};
+constexpr int16_t LEVEL1_SUB1_MAGES[][2] = {{0, 0}};
 
 // level1.txt, sublevel 2
 constexpr uint32_t LEVEL1_SUB2_SOLID[] = {
-    0x0u, 0x0u, 0x0u, 0x0u, 0x0u, 0x0u, 0x0u, 0x8u,
-    0x4u, 0x24u, 0x4u, 0x24u, 0x4u, 0x8u, 0x0u, 0x0u,
-    0x0u, 0x0u, 0x0u, 0x0u, 0x0u, 0x0u, 0x0u, 0x0u,
+    0x0u, 0x0u, 0x0u, 0x0u, 0x0u, 0x0u, 0x0u, 0x18u,
+    0x4u, 0x84u, 0x4u, 0x84u, 0x4u, 0x18u, 0x0u, 0x0u,
+    0x0u, 0x0u, 0x0u, 0x0u,
 };
 constexpr uint32_t LEVEL1_SUB2_DECOR[] = {
     0x0u, 0x0u, 0x0u, 0x0u, 0x0u, 0x0u, 0x0u, 0x0u,
     0x0u, 0x0u, 0x0u, 0x0u, 0x0u, 0x0u, 0x0u, 0x0u,
-    0x0u, 0x0u, 0x0u, 0x0u, 0x0u, 0x0u, 0x0u, 0x0u,
+    0x0u, 0x0u, 0x0u, 0x0u,
 };
 constexpr int16_t LEVEL1_SUB2_GORILLAS[][3] = {{0, 0, 0}};
 constexpr int16_t LEVEL1_SUB2_BOXES[][3] = {{0, 0, 0}};
@@ -308,31 +316,31 @@ constexpr uint32_t LEVEL1_SUB2_ARROWS[][4] = {
     {0x0u, 0x0u, 0x0u, 0x0u}, {0x0u, 0x0u, 0x0u, 0x0u}, {0x0u, 0x0u, 0x0u, 0x0u}, {0x0u, 0x0u, 0x0u, 0x0u},
     {0x0u, 0x0u, 0x0u, 0x0u}, {0x0u, 0x0u, 0x0u, 0x0u}, {0x0u, 0x0u, 0x0u, 0x0u}, {0x0u, 0x0u, 0x0u, 0x0u},
     {0x0u, 0x0u, 0x0u, 0x0u}, {0x0u, 0x0u, 0x0u, 0x0u}, {0x0u, 0x0u, 0x0u, 0x0u}, {0x0u, 0x0u, 0x0u, 0x0u},
-    {0x0u, 0x0u, 0x0u, 0x0u}, {0x0u, 0x0u, 0x0u, 0x0u}, {0x0u, 0x0u, 0x0u, 0x0u}, {0x0u, 0x0u, 0x0u, 0x0u},
 };
 constexpr int16_t LEVEL1_SUB2_GOLDS[][2] = {{0, 0}};
 constexpr uint32_t LEVEL1_SUB2_GRASSY[] = {
     0x0u, 0x0u, 0x0u, 0x0u, 0x0u, 0x0u, 0x0u, 0x0u,
     0x0u, 0x0u, 0x0u, 0x0u, 0x0u, 0x0u, 0x0u, 0x0u,
-    0x0u, 0x0u, 0x0u, 0x0u, 0x0u, 0x0u, 0x0u, 0x0u,
+    0x0u, 0x0u, 0x0u, 0x0u,
 };
 constexpr int16_t LEVEL1_SUB2_SPOTS[][3] = {{0, 0, 0}};
 constexpr int16_t LEVEL1_SUB2_INFINITIES[][2] = {{0, 0}};
-constexpr int16_t LEVEL1_SUB2_COINS[][2] = {{5, 2}, {5, 3}, {5, 4}, {5, 5}, {6, 1}, {6, 6}, {7, 0}, {7, 7}, {8, 0}, {8, 7}, {9, 0}, {9, 7}, {10, 0}, {10, 7}, {11, 0}, {11, 7}, {12, 0}, {12, 7}, {13, 0}, {13, 7}, {14, 1}, {14, 6}, {15, 2}, {15, 3}, {15, 4}, {15, 5}};
+constexpr int16_t LEVEL1_SUB2_COINS[][2] = {{5, 2}, {5, 3}, {5, 4}, {5, 5}, {5, 6}, {5, 7}, {6, 1}, {6, 8}, {7, 0}, {7, 9}, {8, 0}, {8, 9}, {9, 0}, {9, 9}, {10, 0}, {10, 9}, {11, 0}, {11, 9}, {12, 0}, {12, 9}, {13, 0}, {13, 9}, {14, 1}, {14, 8}, {15, 2}, {15, 3}, {15, 4}, {15, 5}, {15, 6}, {15, 7}};
 constexpr int16_t LEVEL1_SUB2_GREENS[][2] = {{0, 0}};
 constexpr uint32_t LEVEL1_SUB2_YELLOW[] = {
     0x0u, 0x0u, 0x0u, 0x0u, 0x0u, 0x0u, 0x0u, 0x0u,
     0x0u, 0x0u, 0x0u, 0x0u, 0x0u, 0x0u, 0x0u, 0x0u,
-    0x0u, 0x0u, 0x0u, 0x0u, 0x0u, 0x0u, 0x0u, 0x0u,
+    0x0u, 0x0u, 0x0u, 0x0u,
 };
 constexpr int16_t LEVEL1_SUB2_ITEMS[][3] = {{0, 0, 0}};
 constexpr int16_t LEVEL1_SUB2_LOOSE[][3] = {{0, 0, 0}};
 constexpr int16_t LEVEL1_SUB2_FROGS[][2] = {{0, 0}};
+constexpr int16_t LEVEL1_SUB2_MAGES[][2] = {{0, 0}};
 
 constexpr Level LEVEL1_SUBS[] = {
-    {30, 14, LEVEL1_SUB0_SOLID, LEVEL1_SUB0_DECOR, LEVEL1_SUB0_GORILLAS, 0, LEVEL1_SUB0_BOXES, 9, LEVEL1_SUB0_FOXES, 0, LEVEL1_SUB0_NESTS, 0, 5, 5, LEVEL1_SUB0_ARROWS, LEVEL1_SUB0_GOLDS, 0, LEVEL1_SUB0_GRASSY, LEVEL1_SUB0_SPOTS, 0, nullptr, nullptr, 0, LEVEL1_SUB0_INFINITIES, 0, LEVEL1_SUB0_COINS, 20, LEVEL1_SUB0_GREENS, 3, LEVEL1_SUB0_YELLOW, LEVEL1_SUB0_ITEMS, 0, LEVEL1_SUB0_LOOSE, 0, LEVEL1_SUB0_FROGS, 0},
-    {30, 15, LEVEL1_SUB1_SOLID, LEVEL1_SUB1_DECOR, LEVEL1_SUB1_GORILLAS, 0, LEVEL1_SUB1_BOXES, 0, LEVEL1_SUB1_FOXES, 0, LEVEL1_SUB1_NESTS, 1, 3, 4, LEVEL1_SUB1_ARROWS, LEVEL1_SUB1_GOLDS, 0, LEVEL1_SUB1_GRASSY, LEVEL1_SUB1_SPOTS, 1, nullptr, nullptr, 0, LEVEL1_SUB1_INFINITIES, 1, LEVEL1_SUB1_COINS, 0, LEVEL1_SUB1_GREENS, 0, LEVEL1_SUB1_YELLOW, LEVEL1_SUB1_ITEMS, 0, LEVEL1_SUB1_LOOSE, 0, LEVEL1_SUB1_FROGS, 0},
-    {24, 8, LEVEL1_SUB2_SOLID, LEVEL1_SUB2_DECOR, LEVEL1_SUB2_GORILLAS, 0, LEVEL1_SUB2_BOXES, 0, LEVEL1_SUB2_FOXES, 0, LEVEL1_SUB2_NESTS, 0, 10, 3, LEVEL1_SUB2_ARROWS, LEVEL1_SUB2_GOLDS, 0, LEVEL1_SUB2_GRASSY, LEVEL1_SUB2_SPOTS, 0, nullptr, nullptr, 0, LEVEL1_SUB2_INFINITIES, 0, LEVEL1_SUB2_COINS, 26, LEVEL1_SUB2_GREENS, 0, LEVEL1_SUB2_YELLOW, LEVEL1_SUB2_ITEMS, 0, LEVEL1_SUB2_LOOSE, 0, LEVEL1_SUB2_FROGS, 0}
+    {30, 14, LEVEL1_SUB0_SOLID, LEVEL1_SUB0_DECOR, LEVEL1_SUB0_GORILLAS, 0, LEVEL1_SUB0_BOXES, 9, LEVEL1_SUB0_FOXES, 0, LEVEL1_SUB0_NESTS, 0, 5, 5, LEVEL1_SUB0_ARROWS, LEVEL1_SUB0_GOLDS, 0, LEVEL1_SUB0_GRASSY, LEVEL1_SUB0_SPOTS, 0, nullptr, nullptr, 0, LEVEL1_SUB0_INFINITIES, 0, LEVEL1_SUB0_COINS, 20, LEVEL1_SUB0_GREENS, 3, LEVEL1_SUB0_YELLOW, LEVEL1_SUB0_ITEMS, 0, LEVEL1_SUB0_LOOSE, 0, LEVEL1_SUB0_FROGS, 0, LEVEL1_SUB0_MAGES, 0},
+    {30, 15, LEVEL1_SUB1_SOLID, LEVEL1_SUB1_DECOR, LEVEL1_SUB1_GORILLAS, 0, LEVEL1_SUB1_BOXES, 0, LEVEL1_SUB1_FOXES, 0, LEVEL1_SUB1_NESTS, 1, 3, 4, LEVEL1_SUB1_ARROWS, LEVEL1_SUB1_GOLDS, 0, LEVEL1_SUB1_GRASSY, LEVEL1_SUB1_SPOTS, 1, nullptr, nullptr, 0, LEVEL1_SUB1_INFINITIES, 1, LEVEL1_SUB1_COINS, 0, LEVEL1_SUB1_GREENS, 0, LEVEL1_SUB1_YELLOW, LEVEL1_SUB1_ITEMS, 0, LEVEL1_SUB1_LOOSE, 0, LEVEL1_SUB1_FROGS, 0, LEVEL1_SUB1_MAGES, 0},
+    {20, 10, LEVEL1_SUB2_SOLID, LEVEL1_SUB2_DECOR, LEVEL1_SUB2_GORILLAS, 0, LEVEL1_SUB2_BOXES, 0, LEVEL1_SUB2_FOXES, 0, LEVEL1_SUB2_NESTS, 0, 10, 3, LEVEL1_SUB2_ARROWS, LEVEL1_SUB2_GOLDS, 0, LEVEL1_SUB2_GRASSY, LEVEL1_SUB2_SPOTS, 0, nullptr, nullptr, 0, LEVEL1_SUB2_INFINITIES, 0, LEVEL1_SUB2_COINS, 30, LEVEL1_SUB2_GREENS, 0, LEVEL1_SUB2_YELLOW, LEVEL1_SUB2_ITEMS, 0, LEVEL1_SUB2_LOOSE, 0, LEVEL1_SUB2_FROGS, 0, LEVEL1_SUB2_MAGES, 0}
 };
 constexpr int16_t LEVEL1_SUBNUMBERS[] = {0, 1, 2};
 
@@ -368,29 +376,29 @@ constexpr uint32_t LEVEL2_DECOR[] = {
     0x7DCFDDFCu, 0x7DD7DDFCu, 0x1FDDF8u, 0x1FDDF8u, 0x1FDDF8u, 0x1FDCF8u, 0x1DCF8u, 0x1FCF8u,
     0x1FCF8u, 0x1FCF8u, 0x1FCFCu, 0x1FCFCu, 0x1FCFCu, 0x1FC7Cu, 0xFC7Cu, 0x3DFC7F7Cu,
     0x1FF7Cu, 0x1F7Eu, 0x1F76u, 0x1F76u, 0x1F76u, 0x1F7Eu, 0x1FF7Du, 0x1FC7Du,
-    0x17DFDu, 0xEDCFDFDu, 0xFDD3DFFu, 0xBDC7DFFu, 0x1FDFFu, 0x1FDFCu, 0x1FDFCu, 0x1BCu,
-    0x3BCu, 0x3BCu, 0x3BCu, 0x1BCu, 0x1FFDFCu, 0x1FFDFCu, 0x1FFDFFu, 0x1FFDFFu,
+    0x17DFDu, 0xEDCFDFDu, 0xFDD3DFFu, 0xBDC7DFFu, 0x1FDFFu, 0x1FDFCu, 0x1FDFCu, 0x41BCu,
+    0x3BCu, 0x3BCu, 0x3BCu, 0x41BCu, 0x1FFDFCu, 0x1FFDFCu, 0x1FFDFFu, 0x1FFDFFu,
     0x1FFDFFu, 0x1FFDFFu, 0x1FBDF8u, 0x1FBDF8u, 0x1FBDF8u, 0x1FBDF8u, 0x1FBDFCu, 0x7C7BDFCu,
     0x1FBDFCu, 0x3807Cu, 0x3BF7Eu, 0x3BF7Eu, 0x3BF7Eu, 0x3BF7Eu, 0x3807Eu, 0x1FBC7Cu,
     0x1FBC7Cu, 0x1FBC7Cu, 0x1FBC7Cu, 0x1FBC7Cu, 0x1FFC7Eu, 0x1FFC7Eu, 0x7Eu, 0x7Eu,
     0x7Eu, 0x1FCu, 0x7Cu, 0x1FCu, 0x1EFB8FCu, 0x17BB93Cu, 0x117BF9FCu, 0x183001FCu,
     0x102002E0u, 0x2003E0u, 0x3E0u, 0x3E0u, 0x3E0u, 0x3E0u, 0x3E0u, 0x3E0u,
     0x1FE0u, 0x387FCu, 0xFFCu, 0x1FFCu, 0x1FFCu, 0x1FFCu, 0x1001FBCu, 0x30800FBEu,
-    0x13000BBEu, 0x820007BEu, 0x62000FBEu, 0xC100275Eu, 0x23D0EB5Eu, 0xF7FFC75Eu, 0x471B8F5Eu, 0x120027BEu,
+    0x13000BBEu, 0xC20007BEu, 0x62000FBEu, 0xC100275Eu, 0x23D0EB5Eu, 0xF7FFC75Eu, 0x471B8F5Eu, 0x120027BEu,
     0xB00001BEu, 0x20007BEu, 0x7BEu, 0x7BAu, 0x7B8u, 0x7B8u, 0x7B8u, 0x7B8u,
     0x7B8u, 0x7B8u, 0x7B8u, 0x3B8u, 0xE3B8u, 0xF6E3B8u, 0x3FEE3FEu, 0x7FEE3FEu,
     0x7FEEBFEu, 0xBFEFBFEu, 0xBFEFBFEu, 0xBDEFBFEu, 0xDDEFBFEu, 0xDDFFBFEu, 0xDDFFBFEu, 0xDDFFBFEu,
     0xDDEFBFEu, 0xBDEFBFEu, 0xBFEFBFEu, 0xBFEFBFEu, 0x7FEEBFEu, 0x7FEE3FEu, 0x3FEE3FEu, 0xFEE3FEu,
     0xEu, 0x3F007Eu, 0x20007Eu, 0x20007Eu, 0x20007Eu, 0x20007Eu, 0x7Eu, 0x7Eu,
-    0x7Eu, 0x7Eu, 0x7Eu, 0x7Eu, 0x70u, 0x1F7Eu, 0x7Eu, 0x7Eu,
-    0x200007Eu, 0x40200FEu, 0x4807Eu, 0x230FD07Eu, 0x113FC066u, 0x5FFC50Eu, 0x3D84000u, 0x7C01B00u,
+    0x7Eu, 0x7Eu, 0x7Eu, 0x7Eu, 0x70u, 0x1F7Eu, 0xF7Eu, 0xF7Eu,
+    0x2001F7Eu, 0x4021FFEu, 0x49F7Eu, 0x230FDF7Eu, 0x113FCF66u, 0x5FFC50Eu, 0x3D84000u, 0x7C01B00u,
     0x471C0F00u, 0x1E040C20u, 0x4C040800u, 0xC8001800u, 0xD8000000u, 0xA5000000u, 0x81000000u, 0xA0000000u,
     0x22000000u, 0xA000000u, 0x8000000u, 0x8000000u, 0x10000000u, 0x20000000u, 0x10000000u, 0x0u,
     0x0u, 0x0u, 0x0u, 0x0u, 0x0u, 0x0u, 0x0u, 0x0u,
     0x0u, 0x0u,
 };
-constexpr int16_t LEVEL2_GORILLAS[][3] = {{27, 14, 0}, {41, 2, 1}, {47, 23, 1}, {52, 10, 0}, {53, 10, 1}, {65, 2, 0}, {65, 31, 0}, {67, 31, 0}, {68, 10, 0}, {109, 7, 0}, {124, 11, 0}, {128, 11, 0}};
-constexpr int16_t LEVEL2_BOXES[][3] = {{0, 160, 0}, {0, 176, 0}, {0, 192, 0}, {32, 80, 0}, {48, 80, 2}, {64, 80, 0}, {96, 160, 0}, {96, 176, 0}, {96, 192, 0}, {96, 400, 0}, {112, 336, 0}, {128, 0, 0}, {128, 320, 0}, {128, 336, 0}, {144, 0, 0}, {144, 304, 0}, {144, 400, 0}, {160, 0, 0}, {160, 16, 0}, {160, 336, 0}, {160, 400, 0}, {176, 0, 0}, {176, 16, 0}, {176, 400, 1}, {192, 0, 0}, {192, 16, 0}, {208, 0, 0}, {208, 16, 0}, {208, 128, 0}, {224, 0, 0}, {224, 16, 0}, {224, 128, 0}, {240, 0, 0}, {240, 16, 0}, {240, 128, 0}, {256, 0, 0}, {256, 16, 0}, {256, 128, 0}, {272, 0, 0}, {272, 16, 0}, {272, 128, 0}, {288, 0, 0}, {288, 128, 0}, {304, 0, 0}, {304, 128, 0}, {320, 0, 0}, {320, 128, 0}, {336, 0, 0}, {336, 112, 0}, {336, 128, 0}, {352, 0, 0}, {352, 256, 0}, {368, 0, 0}, {368, 240, 0}, {368, 256, 0}, {368, 272, 0}, {384, 0, 0}, {384, 272, 0}, {416, 48, 0}, {432, 48, 0}, {448, 48, 0}, {512, 240, 0}, {512, 272, 0}, {512, 432, 1}, {528, 256, 0}, {528, 272, 0}, {528, 336, 0}, {528, 464, 1}, {544, 224, 0}, {544, 240, 0}, {544, 272, 0}, {544, 336, 1}, {560, 240, 0}, {560, 256, 0}, {560, 336, 0}, {576, 272, 0}, {576, 448, 1}, {592, 0, 0}, {592, 16, 0}, {608, 0, 0}, {624, 0, 0}, {640, 0, 0}, {640, 224, 0}, {656, 0, 0}, {656, 224, 0}, {672, 0, 0}, {672, 224, 0}, {688, 0, 0}, {704, 0, 0}, {720, 0, 0}, {720, 16, 0}, {736, 464, 3}, {736, 480, 3}, {752, 464, 3}, {768, 464, 3}, {768, 480, 3}, {816, 0, 0}, {816, 16, 0}, {832, 0, 0}, {832, 16, 0}, {848, 0, 0}, {848, 16, 0}, {864, 0, 0}, {864, 336, 0}, {880, 0, 0}, {880, 304, 0}, {880, 320, 0}, {880, 336, 0}, {896, 0, 0}, {896, 224, 1}, {912, 0, 0}, {912, 176, 0}, {912, 192, 0}, {912, 208, 0}, {992, 128, 0}, {992, 176, 0}, {992, 192, 0}, {992, 208, 0}, {1008, 0, 0}, {1024, 0, 0}, {1040, 0, 0}, {1040, 464, 0}, {1040, 480, 0}, {1056, 0, 0}, {1056, 464, 0}, {1072, 0, 0}, {1072, 464, 0}, {1072, 480, 0}, {1168, 0, 0}, {1168, 160, 0}, {1184, 0, 0}, {1184, 112, 0}, {1184, 128, 0}, {1184, 160, 0}, {1184, 224, 0}, {1200, 0, 0}, {1200, 144, 0}, {1200, 224, 1}, {1216, 0, 0}, {1216, 128, 0}, {1216, 144, 0}, {1216, 160, 0}, {1216, 224, 1}, {1232, 0, 0}, {1232, 96, 0}, {1232, 112, 0}, {1232, 144, 0}, {1232, 224, 0}, {1248, 0, 0}, {1248, 144, 0}, {1248, 160, 0}, {1264, 0, 0}, {1264, 144, 0}, {1264, 176, 0}, {1280, 0, 0}, {1280, 32, 0}, {1280, 48, 0}, {1280, 128, 0}, {1296, 0, 0}, {1312, 0, 0}, {1328, 0, 0}, {1344, 0, 0}, {1360, 0, 0}, {1376, 0, 0}, {1392, 0, 0}, {1392, 160, 0}, {1392, 176, 0}, {1392, 192, 0}, {1392, 208, 0}, {1408, 0, 0}, {1408, 32, 0}, {1408, 48, 0}, {1408, 208, 0}, {1424, 0, 0}, {1424, 176, 0}, {1424, 192, 0}, {1424, 208, 0}, {1424, 224, 0}, {1440, 0, 0}, {1440, 192, 0}, {1440, 208, 0}, {1456, 0, 0}, {1456, 208, 0}, {1472, 0, 0}, {1472, 208, 0}, {1488, 0, 0}, {1488, 448, 1}, {1504, 0, 0}, {1520, 192, 0}, {1520, 384, 1}, {1536, 160, 0}, {1536, 192, 0}, {1536, 464, 1}, {1552, 176, 0}, {1552, 192, 0}, {1568, 192, 0}, {1584, 176, 0}, {1584, 224, 0}, {1600, 160, 0}, {1600, 192, 0}, {1616, 176, 0}, {1616, 192, 0}, {1616, 208, 0}, {1632, 192, 0}, {1632, 208, 0}, {1632, 224, 0}, {1648, 176, 0}, {1648, 192, 0}, {1648, 416, 1}, {1664, 144, 0}, {1664, 160, 0}, {1664, 176, 0}, {1680, 176, 0}, {1696, 384, 1}, {1728, 16, 0}, {1744, 16, 0}, {1760, 16, 0}, {1776, 16, 0}, {1792, 16, 0}, {1808, 16, 0}, {1808, 256, 0}, {1824, 16, 0}, {1824, 256, 0}, {1840, 16, 0}, {1840, 160, 0}, {1840, 256, 1}, {1856, 32, 1}, {1856, 160, 0}, {1872, 176, 0}, {1888, 176, 0}, {1904, 176, 0}, {2128, 176, 0}, {2144, 176, 0}, {2160, 176, 0}, {2208, 176, 0}, {2224, 176, 0}, {2224, 240, 1}, {2240, 176, 0}, {2272, 112, 3}, {2272, 176, 2}, {2288, 112, 0}, {2304, 112, 0}, {2304, 176, 0}, {2320, 128, 0}, {2320, 160, 0}, {2320, 176, 0}, {2320, 240, 1}, {2336, 144, 0}, {2336, 176, 0}, {2352, 160, 0}, {2352, 176, 0}, {2352, 192, 0}, {2368, 128, 3}, {2368, 144, 3}, {2368, 160, 0}, {2368, 176, 0}, {2368, 192, 0}, {2368, 208, 0}, {2384, 112, 0}, {2384, 224, 0}, {2400, 192, 3}, {2400, 224, 0}, {2416, 192, 3}, {2416, 208, 3}, {2416, 224, 0}, {2432, 224, 3}, {2432, 256, 1}, {2432, 416, 1}, {2448, 224, 3}, {2448, 480, 1}, {2464, 224, 3}, {2464, 400, 1}, {2480, 208, 3}, {2496, 48, 0}, {2496, 64, 0}, {2496, 192, 0}, {2496, 208, 3}, {2496, 464, 1}, {2512, 64, 0}, {2512, 80, 0}, {2512, 96, 0}, {2512, 144, 0}, {2512, 176, 0}, {2512, 192, 0}, {2512, 208, 3}, {2528, 80, 3}, {2528, 96, 3}, {2528, 112, 3}, {2528, 128, 3}, {2528, 144, 3}, {2528, 160, 3}, {2528, 176, 0}, {2528, 192, 3}, {2528, 208, 3}, {2528, 448, 1}, {2544, 64, 0}, {2544, 80, 0}, {2544, 96, 0}, {2544, 112, 0}, {2544, 160, 0}, {2560, 48, 0}, {2560, 64, 0}, {2560, 80, 0}, {2560, 96, 0}, {2560, 112, 0}, {2576, 32, 0}, {2576, 48, 0}, {2576, 96, 0}, {2576, 496, 0}, {2592, 16, 0}, {2592, 80, 0}, {2592, 496, 0}, {2608, 80, 0}, {2608, 288, 1}, {2624, 48, 0}, {2624, 64, 0}, {2640, 272, 1}, {2672, 432, 1}, {2688, 496, 0}, {2704, 368, 1}, {2704, 496, 0}, {2720, 480, 1}, {2736, 368, 1}, {2736, 496, 0}, {2752, 496, 0}, {2800, 400, 1}};
+constexpr int16_t LEVEL2_GORILLAS[][3] = {{27, 14, 0}, {41, 2, 1}, {47, 23, 1}, {52, 10, 0}, {53, 10, 1}, {65, 2, 0}, {65, 31, 0}, {67, 31, 0}, {68, 10, 0}, {109, 7, 0}, {124, 11, 0}, {126, 11, 0}, {128, 11, 0}};
+constexpr int16_t LEVEL2_BOXES[][3] = {{0, 160, 0}, {0, 176, 0}, {0, 192, 0}, {32, 80, 0}, {48, 80, 2}, {64, 80, 0}, {96, 160, 0}, {96, 176, 0}, {96, 192, 0}, {96, 400, 0}, {112, 336, 0}, {128, 0, 0}, {128, 320, 0}, {128, 336, 0}, {144, 0, 0}, {144, 304, 0}, {144, 400, 0}, {160, 0, 0}, {160, 16, 0}, {160, 336, 0}, {160, 400, 0}, {176, 0, 0}, {176, 16, 0}, {176, 400, 1}, {192, 0, 0}, {192, 16, 0}, {208, 0, 0}, {208, 16, 0}, {208, 128, 0}, {224, 0, 0}, {224, 16, 0}, {224, 128, 0}, {240, 0, 0}, {240, 16, 0}, {240, 128, 0}, {256, 0, 0}, {256, 16, 0}, {256, 128, 0}, {272, 0, 0}, {272, 16, 0}, {272, 128, 0}, {288, 0, 0}, {288, 128, 0}, {304, 0, 0}, {304, 128, 0}, {320, 0, 0}, {320, 128, 0}, {336, 0, 0}, {336, 112, 0}, {336, 128, 0}, {352, 0, 0}, {352, 256, 0}, {368, 0, 0}, {368, 240, 0}, {368, 256, 0}, {368, 272, 0}, {384, 0, 0}, {384, 272, 0}, {416, 48, 0}, {432, 48, 0}, {448, 48, 0}, {512, 240, 0}, {512, 272, 0}, {512, 432, 1}, {528, 256, 0}, {528, 272, 0}, {528, 336, 0}, {528, 464, 1}, {544, 224, 0}, {544, 240, 0}, {544, 272, 0}, {544, 336, 1}, {560, 240, 0}, {560, 256, 0}, {560, 336, 0}, {576, 272, 0}, {576, 448, 1}, {592, 0, 0}, {592, 16, 0}, {608, 0, 0}, {624, 0, 0}, {640, 0, 0}, {640, 224, 0}, {656, 0, 0}, {656, 224, 0}, {672, 0, 0}, {672, 224, 0}, {688, 0, 0}, {704, 0, 0}, {720, 0, 0}, {720, 16, 0}, {736, 464, 3}, {736, 480, 3}, {752, 464, 3}, {768, 464, 3}, {768, 480, 3}, {816, 0, 0}, {816, 16, 0}, {832, 0, 0}, {832, 16, 0}, {848, 0, 0}, {848, 16, 0}, {864, 0, 0}, {864, 336, 0}, {880, 0, 0}, {880, 304, 0}, {880, 320, 0}, {880, 336, 0}, {896, 0, 0}, {896, 224, 1}, {912, 0, 0}, {912, 176, 0}, {912, 192, 0}, {912, 208, 0}, {992, 128, 0}, {992, 176, 0}, {992, 192, 0}, {992, 208, 0}, {1008, 0, 0}, {1024, 0, 0}, {1040, 0, 0}, {1040, 464, 0}, {1040, 480, 0}, {1056, 0, 0}, {1056, 464, 0}, {1072, 0, 0}, {1072, 464, 0}, {1072, 480, 0}, {1168, 0, 0}, {1168, 160, 0}, {1184, 0, 0}, {1184, 112, 0}, {1184, 128, 0}, {1184, 160, 0}, {1184, 224, 0}, {1200, 0, 0}, {1200, 144, 0}, {1200, 224, 1}, {1216, 0, 0}, {1216, 128, 0}, {1216, 144, 0}, {1216, 160, 0}, {1216, 224, 1}, {1232, 0, 0}, {1232, 96, 0}, {1232, 112, 0}, {1232, 144, 0}, {1232, 224, 0}, {1248, 0, 0}, {1248, 144, 0}, {1248, 160, 0}, {1264, 0, 0}, {1264, 144, 0}, {1264, 176, 0}, {1280, 0, 0}, {1280, 32, 0}, {1280, 48, 0}, {1280, 128, 0}, {1296, 0, 0}, {1312, 0, 0}, {1328, 0, 0}, {1344, 0, 0}, {1360, 0, 0}, {1376, 0, 0}, {1392, 0, 0}, {1392, 160, 0}, {1392, 176, 0}, {1392, 192, 0}, {1392, 208, 0}, {1408, 0, 0}, {1408, 32, 0}, {1408, 48, 0}, {1408, 208, 0}, {1424, 0, 0}, {1424, 176, 0}, {1424, 192, 0}, {1424, 208, 0}, {1424, 224, 0}, {1440, 0, 0}, {1440, 192, 0}, {1440, 208, 0}, {1456, 0, 0}, {1456, 208, 0}, {1472, 0, 0}, {1472, 208, 0}, {1488, 0, 0}, {1488, 448, 1}, {1504, 0, 0}, {1520, 192, 0}, {1520, 384, 1}, {1536, 160, 0}, {1536, 192, 0}, {1536, 464, 1}, {1552, 176, 0}, {1552, 192, 0}, {1568, 192, 0}, {1584, 176, 0}, {1584, 224, 0}, {1600, 160, 0}, {1600, 192, 0}, {1616, 176, 0}, {1616, 192, 0}, {1616, 208, 0}, {1632, 192, 0}, {1632, 208, 0}, {1632, 224, 0}, {1648, 176, 0}, {1648, 192, 0}, {1648, 416, 1}, {1664, 144, 0}, {1664, 160, 0}, {1664, 176, 0}, {1680, 176, 0}, {1696, 384, 1}, {1728, 16, 0}, {1744, 16, 0}, {1760, 16, 0}, {1776, 16, 0}, {1792, 16, 0}, {1808, 16, 0}, {1808, 256, 0}, {1824, 16, 0}, {1824, 256, 0}, {1840, 16, 0}, {1840, 160, 0}, {1840, 256, 1}, {1856, 32, 1}, {1856, 160, 0}, {1872, 176, 0}, {1888, 176, 0}, {1904, 176, 0}, {2128, 176, 0}, {2144, 176, 0}, {2160, 176, 0}, {2208, 176, 0}, {2224, 176, 0}, {2224, 240, 1}, {2240, 176, 0}, {2272, 112, 3}, {2272, 176, 2}, {2288, 112, 0}, {2304, 112, 0}, {2304, 176, 0}, {2320, 128, 0}, {2320, 160, 0}, {2320, 176, 0}, {2320, 240, 1}, {2336, 144, 0}, {2336, 176, 0}, {2352, 160, 0}, {2352, 176, 0}, {2352, 192, 0}, {2368, 128, 3}, {2368, 144, 3}, {2368, 160, 0}, {2368, 176, 0}, {2368, 192, 0}, {2368, 208, 0}, {2384, 112, 0}, {2384, 224, 0}, {2400, 192, 3}, {2400, 224, 0}, {2416, 192, 3}, {2416, 208, 3}, {2416, 224, 0}, {2432, 224, 3}, {2432, 256, 1}, {2432, 416, 1}, {2448, 224, 3}, {2448, 480, 1}, {2464, 224, 3}, {2464, 400, 1}, {2480, 208, 3}, {2496, 48, 0}, {2496, 64, 0}, {2496, 192, 0}, {2496, 208, 3}, {2496, 464, 1}, {2512, 64, 0}, {2512, 80, 0}, {2512, 96, 0}, {2512, 144, 0}, {2512, 176, 0}, {2512, 192, 0}, {2512, 208, 3}, {2528, 80, 3}, {2528, 96, 3}, {2528, 112, 3}, {2528, 128, 3}, {2528, 144, 3}, {2528, 160, 3}, {2528, 176, 0}, {2528, 192, 3}, {2528, 208, 3}, {2528, 448, 1}, {2544, 64, 0}, {2544, 80, 0}, {2544, 96, 0}, {2544, 112, 0}, {2544, 160, 3}, {2560, 48, 0}, {2560, 64, 0}, {2560, 80, 0}, {2560, 96, 0}, {2560, 112, 0}, {2576, 32, 0}, {2576, 48, 0}, {2576, 96, 0}, {2576, 496, 0}, {2592, 16, 0}, {2592, 80, 0}, {2592, 496, 0}, {2608, 80, 0}, {2608, 288, 1}, {2624, 48, 0}, {2624, 64, 0}, {2640, 272, 1}, {2672, 432, 1}, {2688, 496, 0}, {2704, 368, 1}, {2704, 496, 0}, {2720, 480, 1}, {2736, 368, 1}, {2736, 496, 0}, {2752, 496, 0}, {2800, 400, 1}};
 constexpr int16_t LEVEL2_FOXES[][2] = {{41, 7}, {99, 22}, {101, 6}, {103, 22}, {133, 13}};
 constexpr int16_t LEVEL2_NESTS[][2] = {{126, 29}};
 constexpr uint32_t LEVEL2_ARROWS[][4] = {
@@ -471,7 +479,7 @@ constexpr uint32_t LEVEL2_GRASSY[] = {
 };
 constexpr int16_t LEVEL2_SPOTS[][3] = {{3, 22, 2}};
 constexpr int16_t LEVEL2_INFINITIES[][2] = {{126, 26}};
-constexpr int16_t LEVEL2_COINS[][2] = {{3, 0}, {6, 8}, {8, 28}, {9, 28}, {13, 6}, {13, 7}, {18, 13}, {19, 13}, {20, 13}, {21, 5}, {21, 6}, {22, 21}, {23, 21}, {24, 6}, {24, 21}, {31, 4}, {31, 5}, {31, 6}, {33, 8}, {38, 14}, {39, 14}, {41, 9}, {42, 8}, {43, 14}, {44, 14}, {51, 6}, {51, 7}, {51, 8}, {53, 8}, {54, 8}, {56, 13}, {58, 4}, {58, 5}, {58, 6}, {59, 19}, {60, 19}, {62, 4}, {62, 5}, {62, 6}, {63, 8}, {64, 8}, {65, 8}, {66, 8}, {67, 8}, {68, 8}, {69, 8}, {72, 5}, {72, 6}, {73, 7}, {78, 6}, {78, 8}, {78, 31}, {79, 31}, {80, 31}, {81, 8}, {81, 9}, {85, 9}, {89, 19}, {91, 12}, {93, 11}, {93, 12}, {98, 10}, {106, 9}, {106, 10}, {109, 10}, {111, 9}, {111, 10}, {121, 24}, {131, 24}, {138, 2}, {138, 3}, {138, 4}, {138, 5}, {139, 2}, {139, 5}, {139, 13}, {140, 2}, {140, 5}, {141, 2}, {141, 5}, {142, 5}, {143, 2}, {143, 5}, {144, 2}, {144, 5}, {145, 2}, {145, 5}, {145, 13}, {146, 2}, {146, 3}, {146, 4}, {146, 5}, {150, 1}, {150, 8}, {150, 9}, {150, 10}, {150, 11}, {151, 2}, {151, 8}, {151, 9}, {151, 10}, {151, 11}, {152, 1}, {152, 3}, {152, 8}, {152, 9}, {152, 10}, {152, 11}, {152, 12}, {153, 2}, {153, 4}, {153, 8}, {153, 9}, {153, 11}, {153, 12}, {154, 1}, {154, 3}, {154, 8}, {154, 9}, {154, 10}, {154, 11}, {154, 12}, {155, 2}, {155, 8}, {155, 9}, {155, 10}, {155, 11}, {156, 1}, {156, 8}, {156, 9}, {156, 10}, {156, 11}, {181, 1}, {182, 0}, {183, 0}, {184, 0}, {185, 1}};
+constexpr int16_t LEVEL2_COINS[][2] = {{3, 0}, {6, 8}, {8, 28}, {9, 28}, {13, 6}, {13, 7}, {18, 13}, {19, 13}, {20, 13}, {21, 5}, {21, 6}, {22, 21}, {23, 21}, {24, 6}, {24, 21}, {31, 4}, {31, 5}, {31, 6}, {33, 8}, {38, 14}, {39, 14}, {41, 9}, {42, 8}, {43, 14}, {44, 14}, {51, 6}, {51, 7}, {51, 8}, {53, 8}, {54, 8}, {56, 13}, {58, 4}, {58, 5}, {58, 6}, {59, 19}, {60, 19}, {62, 4}, {62, 5}, {62, 6}, {63, 8}, {64, 8}, {65, 8}, {66, 8}, {67, 8}, {68, 8}, {69, 8}, {72, 5}, {72, 6}, {73, 7}, {78, 6}, {78, 8}, {78, 31}, {79, 31}, {80, 31}, {81, 8}, {81, 9}, {85, 9}, {89, 19}, {91, 12}, {93, 11}, {93, 12}, {98, 10}, {106, 9}, {106, 10}, {109, 10}, {111, 9}, {111, 10}, {121, 24}, {131, 24}, {138, 2}, {138, 3}, {138, 4}, {138, 5}, {139, 2}, {139, 5}, {139, 13}, {140, 2}, {140, 5}, {141, 2}, {141, 5}, {142, 5}, {143, 2}, {143, 5}, {144, 2}, {144, 5}, {145, 2}, {145, 5}, {145, 13}, {146, 2}, {146, 3}, {146, 4}, {146, 5}, {150, 1}, {150, 8}, {150, 9}, {150, 10}, {150, 11}, {151, 2}, {151, 8}, {151, 9}, {151, 10}, {151, 11}, {152, 1}, {152, 3}, {152, 8}, {152, 9}, {152, 10}, {152, 11}, {152, 12}, {153, 2}, {153, 4}, {153, 8}, {153, 9}, {153, 11}, {153, 12}, {154, 1}, {154, 3}, {154, 8}, {154, 9}, {154, 10}, {154, 11}, {154, 12}, {155, 2}, {155, 8}, {155, 9}, {155, 10}, {155, 11}, {155, 12}, {156, 1}, {156, 8}, {156, 9}, {156, 10}, {156, 11}, {181, 1}, {182, 0}, {183, 0}, {184, 0}, {185, 1}};
 constexpr int16_t LEVEL2_GREENS[][2] = {{3, 2}, {23, 31}, {70, 8}, {116, 1}, {153, 10}, {182, 3}, {184, 3}};
 constexpr uint32_t LEVEL2_YELLOW[] = {
     0x20u, 0x20u, 0x0u, 0x0u, 0x0u, 0x20u, 0x20u, 0x0u,
@@ -501,7 +509,8 @@ constexpr uint32_t LEVEL2_YELLOW[] = {
 };
 constexpr int16_t LEVEL2_ITEMS[][3] = {{9, 26, 0}, {47, 30, 1}, {56, 22, 0}, {66, 30, 1}, {84, 2, 1}};
 constexpr int16_t LEVEL2_LOOSE[][3] = {{5, 28, 0}, {6, 30, 0}, {11, 30, 0}, {14, 3, 3}, {94, 28, 0}, {97, 24, 0}, {97, 30, 0}, {99, 1, 2}, {102, 1, 2}, {104, 26, 0}, {106, 28, 0}, {107, 24, 0}, {121, 1, 2}, {123, 1, 2}, {126, 1, 1}, {129, 1, 2}, {131, 1, 2}, {142, 3, 0}, {151, 24, 0}, {151, 30, 0}, {154, 29, 0}, {167, 24, 0}, {170, 23, 0}, {171, 29, 0}, {172, 25, 0}, {176, 25, 0}};
-constexpr int16_t LEVEL2_FROGS[][2] = {{60, 1}, {70, 1}};
+constexpr int16_t LEVEL2_FROGS[][2] = {{60, 1}, {70, 1}, {120, 11}, {132, 11}};
+constexpr int16_t LEVEL2_MAGES[][2] = {{126, 22}};
 
 // level2.txt, sublevel 0
 constexpr uint32_t LEVEL2_SUB0_SOLID[] = {
@@ -550,6 +559,7 @@ constexpr uint32_t LEVEL2_SUB0_YELLOW[] = {
 constexpr int16_t LEVEL2_SUB0_ITEMS[][3] = {{1, 17, 0}, {20, 1, 1}};
 constexpr int16_t LEVEL2_SUB0_LOOSE[][3] = {{0, 0, 0}};
 constexpr int16_t LEVEL2_SUB0_FROGS[][2] = {{0, 0}};
+constexpr int16_t LEVEL2_SUB0_MAGES[][2] = {{0, 0}};
 
 // level2.txt, sublevel 1
 constexpr uint32_t LEVEL2_SUB1_SOLID[] = {
@@ -567,7 +577,7 @@ constexpr uint32_t LEVEL2_SUB1_DECOR[] = {
     0x2598E3u, 0x2ED67Cu, 0x36B82Fu, 0x321B90u,
 };
 constexpr int16_t LEVEL2_SUB1_GORILLAS[][3] = {{0, 0, 0}};
-constexpr int16_t LEVEL2_SUB1_BOXES[][3] = {{448, 80, 1}};
+constexpr int16_t LEVEL2_SUB1_BOXES[][3] = {{448, 80, 7}};
 constexpr int16_t LEVEL2_SUB1_FOXES[][2] = {{0, 0}};
 constexpr int16_t LEVEL2_SUB1_NESTS[][2] = {{0, 0}};
 constexpr uint32_t LEVEL2_SUB1_ARROWS[][4] = {
@@ -591,8 +601,8 @@ constexpr uint32_t LEVEL2_SUB1_GRASSY[] = {
 };
 constexpr int16_t LEVEL2_SUB1_SPOTS[][3] = {{0, 0, 0}};
 constexpr int16_t LEVEL2_SUB1_INFINITIES[][2] = {{0, 0}};
-constexpr int16_t LEVEL2_SUB1_COINS[][2] = {{0, 0}};
-constexpr int16_t LEVEL2_SUB1_GREENS[][2] = {{0, 0}};
+constexpr int16_t LEVEL2_SUB1_COINS[][2] = {{0, 13}, {1, 11}, {1, 12}, {2, 10}, {2, 11}, {2, 12}, {2, 13}, {2, 14}, {2, 15}, {3, 9}, {3, 10}, {3, 16}, {3, 17}, {3, 18}, {3, 19}, {4, 9}, {4, 20}, {4, 21}, {5, 9}, {5, 22}, {6, 8}, {6, 23}, {7, 8}, {7, 23}, {8, 7}, {8, 23}, {9, 7}, {9, 22}, {10, 6}, {10, 20}, {10, 21}, {11, 6}, {11, 20}, {12, 5}, {12, 18}, {12, 21}, {13, 5}, {13, 21}, {14, 5}, {14, 20}, {15, 5}, {15, 20}, {16, 5}, {16, 19}, {17, 19}, {18, 20}, {19, 7}, {20, 7}, {21, 7}, {22, 7}, {23, 7}, {23, 21}, {25, 22}, {26, 3}, {26, 23}, {27, 3}, {27, 18}, {27, 19}, {27, 20}, {27, 21}, {28, 3}, {29, 23}, {30, 23}, {31, 23}, {32, 23}, {33, 24}};
+constexpr int16_t LEVEL2_SUB1_GREENS[][2] = {{34, 0}};
 constexpr uint32_t LEVEL2_SUB1_YELLOW[] = {
     0x0u, 0x0u, 0x0u, 0x0u, 0x0u, 0x0u, 0x0u, 0x0u,
     0x0u, 0x0u, 0x0u, 0x0u, 0x0u, 0x0u, 0x0u, 0x0u,
@@ -603,29 +613,30 @@ constexpr uint32_t LEVEL2_SUB1_YELLOW[] = {
 constexpr int16_t LEVEL2_SUB1_ITEMS[][3] = {{20, 20, 1}};
 constexpr int16_t LEVEL2_SUB1_LOOSE[][3] = {{0, 0, 0}};
 constexpr int16_t LEVEL2_SUB1_FROGS[][2] = {{0, 0}};
+constexpr int16_t LEVEL2_SUB1_MAGES[][2] = {{0, 0}};
 
 // level2.txt, sublevel 2
 constexpr uint32_t LEVEL2_SUB2_SOLID[] = {
-    0x1C800000u, 0x40200000u, 0x10020300u, 0x1C060300u, 0xC078180u, 0x1E03D0C0u, 0x38180C0u, 0x83000060u,
-    0x98000060u, 0xF0000000u, 0x0u, 0xE4000000u, 0x76000000u, 0xC0000000u, 0x58000050u, 0x7000050u,
+    0x1C812000u, 0x40200000u, 0x10020300u, 0x1C060300u, 0xC078180u, 0x1E03D0C0u, 0x38180C0u, 0x83000060u,
+    0x98000060u, 0xF0000000u, 0x0u, 0x0u, 0x0u, 0x0u, 0x50u, 0x7000050u,
     0x78000040u, 0xE0000044u, 0xCC005044u, 0x39805000u, 0xE0009000u, 0x40008000u, 0xBC010000u, 0x20010002u,
-    0x78010006u, 0x10004u, 0x44008004u, 0xC008001u, 0x18400001u, 0x18400020u, 0x10200030u, 0x380030u,
+    0x78010006u, 0x10004u, 0x44008004u, 0xC008001u, 0x18400001u, 0x1840A020u, 0x10211030u, 0x738E031u,
 };
 constexpr uint32_t LEVEL2_SUB2_DECOR[] = {
+    0xC000u, 0x0u, 0x0u, 0x0u, 0x0u, 0x0u, 0x0u, 0x0u,
     0x0u, 0x0u, 0x0u, 0x0u, 0x0u, 0x0u, 0x0u, 0x0u,
     0x0u, 0x0u, 0x0u, 0x0u, 0x0u, 0x0u, 0x0u, 0x0u,
-    0x0u, 0x0u, 0x0u, 0x0u, 0x0u, 0x0u, 0x0u, 0x0u,
-    0x0u, 0x0u, 0x0u, 0x0u, 0x0u, 0x0u, 0x0u, 0x0u,
+    0x0u, 0x0u, 0x0u, 0x0u, 0x0u, 0x4000u, 0x200E000u, 0x0u,
 };
 constexpr int16_t LEVEL2_SUB2_GORILLAS[][3] = {{0, 0, 0}};
-constexpr int16_t LEVEL2_SUB2_BOXES[][3] = {{0, 0, 0}, {0, 16, 0}, {0, 32, 0}, {0, 48, 0}, {0, 64, 0}, {0, 80, 0}, {0, 96, 0}, {0, 112, 0}, {0, 128, 0}, {0, 144, 0}, {0, 160, 0}, {0, 176, 0}, {0, 192, 0}, {0, 208, 3}, {0, 240, 0}, {0, 256, 0}, {0, 272, 0}, {0, 288, 0}, {0, 304, 0}, {0, 320, 0}, {0, 336, 0}, {0, 352, 0}, {0, 464, 0}, {0, 480, 0}, {0, 496, 0}, {16, 0, 0}, {16, 16, 0}, {16, 64, 0}, {16, 80, 0}, {16, 96, 0}, {16, 128, 0}, {16, 144, 0}, {16, 160, 0}, {16, 176, 0}, {16, 192, 0}, {16, 208, 0}, {16, 224, 0}, {16, 240, 0}, {16, 256, 0}, {16, 320, 0}, {16, 496, 0}, {32, 80, 0}, {32, 96, 0}, {32, 176, 3}, {32, 208, 0}, {32, 224, 0}, {32, 240, 0}, {32, 496, 0}, {48, 96, 0}, {48, 112, 1}, {48, 208, 0}, {48, 224, 0}, {48, 240, 0}, {48, 256, 1}, {48, 496, 0}, {64, 96, 0}, {64, 496, 0}, {80, 208, 1}, {80, 480, 0}, {80, 496, 0}, {96, 80, 1}, {96, 416, 1}, {96, 432, 0}, {96, 448, 1}, {96, 464, 0}, {96, 480, 0}, {96, 496, 0}, {112, 432, 0}, {112, 448, 0}, {112, 464, 0}, {112, 480, 0}, {128, 464, 0}, {128, 480, 0}, {160, 496, 1}, {240, 0, 1}, {240, 16, 0}, {240, 32, 0}, {240, 48, 0}, {240, 80, 0}, {240, 464, 0}, {240, 480, 0}, {240, 496, 0}, {256, 0, 0}, {256, 16, 0}, {256, 32, 0}, {256, 48, 0}, {256, 64, 0}, {256, 80, 0}, {256, 496, 1}, {272, 0, 0}, {272, 16, 0}, {272, 48, 0}, {272, 64, 0}, {272, 80, 1}, {304, 480, 1}, {304, 496, 1}, {320, 208, 1}, {336, 192, 0}, {336, 208, 0}, {336, 496, 1}, {352, 208, 0}, {352, 224, 0}, {352, 480, 0}, {368, 208, 0}, {368, 224, 0}, {368, 240, 0}, {368, 480, 1}, {368, 496, 1}, {384, 0, 0}, {384, 208, 0}, {384, 224, 0}, {384, 240, 1}, {384, 496, 0}, {400, 0, 0}, {400, 16, 0}, {400, 192, 0}, {400, 208, 0}, {400, 224, 1}, {400, 240, 1}, {400, 480, 1}, {400, 496, 0}, {416, 0, 0}, {416, 16, 0}, {416, 192, 0}, {416, 208, 0}, {416, 224, 1}, {416, 256, 1}, {416, 496, 0}, {432, 192, 0}, {432, 208, 0}, {432, 224, 0}, {432, 464, 1}, {432, 480, 0}, {432, 496, 0}, {448, 176, 0}, {448, 192, 0}, {448, 208, 0}, {448, 224, 0}, {448, 240, 0}, {448, 256, 0}, {448, 272, 0}, {448, 400, 0}, {448, 416, 0}, {448, 464, 0}, {448, 480, 0}, {448, 496, 0}, {464, 0, 0}, {464, 176, 0}, {464, 192, 0}, {464, 208, 0}, {464, 224, 0}, {464, 240, 0}, {464, 256, 0}, {464, 272, 0}, {464, 288, 0}, {464, 304, 0}, {464, 320, 0}, {464, 336, 0}, {464, 368, 0}, {464, 384, 0}, {464, 400, 0}, {464, 416, 0}, {464, 464, 0}, {464, 480, 0}, {464, 496, 0}, {480, 0, 0}, {480, 16, 0}, {480, 160, 0}, {480, 176, 0}, {480, 192, 0}, {480, 208, 0}, {480, 224, 0}, {480, 240, 0}, {480, 256, 0}, {480, 272, 0}, {480, 288, 0}, {480, 304, 0}, {480, 320, 0}, {480, 352, 0}, {480, 368, 0}, {480, 384, 0}, {480, 400, 0}, {480, 416, 0}, {480, 432, 0}, {480, 464, 0}, {480, 480, 0}, {480, 496, 0}, {496, 0, 0}, {496, 16, 0}, {496, 32, 0}, {496, 48, 0}, {496, 96, 1}, {496, 112, 0}, {496, 128, 0}, {496, 144, 0}, {496, 160, 0}, {496, 176, 0}, {496, 192, 0}, {496, 208, 0}, {496, 224, 0}, {496, 240, 0}, {496, 256, 0}, {496, 272, 0}, {496, 288, 0}, {496, 352, 0}, {496, 368, 0}, {496, 384, 0}, {496, 400, 0}, {496, 416, 0}, {496, 432, 0}, {496, 448, 0}, {496, 464, 0}, {496, 480, 0}, {496, 496, 0}};
+constexpr int16_t LEVEL2_SUB2_BOXES[][3] = {{0, 0, 0}, {0, 16, 0}, {0, 32, 0}, {0, 48, 0}, {0, 64, 0}, {0, 80, 0}, {0, 96, 0}, {0, 112, 0}, {0, 128, 0}, {0, 144, 0}, {0, 160, 0}, {0, 176, 0}, {0, 192, 0}, {0, 272, 0}, {0, 288, 0}, {0, 304, 0}, {0, 320, 0}, {0, 336, 0}, {0, 352, 0}, {0, 464, 0}, {0, 480, 0}, {0, 496, 0}, {16, 0, 0}, {16, 16, 0}, {16, 64, 0}, {16, 80, 0}, {16, 96, 0}, {16, 128, 0}, {16, 144, 0}, {16, 160, 0}, {16, 176, 0}, {16, 192, 0}, {16, 208, 0}, {16, 224, 0}, {16, 240, 0}, {16, 256, 0}, {16, 320, 0}, {16, 496, 0}, {32, 80, 0}, {32, 96, 0}, {32, 176, 3}, {32, 208, 0}, {32, 224, 0}, {32, 240, 0}, {32, 496, 0}, {48, 96, 0}, {48, 112, 1}, {48, 208, 0}, {48, 224, 0}, {48, 240, 0}, {48, 256, 1}, {48, 496, 0}, {64, 96, 0}, {64, 496, 0}, {80, 208, 1}, {80, 480, 0}, {80, 496, 0}, {96, 80, 1}, {96, 416, 1}, {96, 432, 0}, {96, 448, 1}, {96, 464, 0}, {96, 480, 0}, {96, 496, 0}, {112, 432, 0}, {112, 448, 0}, {112, 464, 0}, {112, 480, 0}, {128, 464, 0}, {128, 480, 0}, {240, 0, 1}, {240, 16, 0}, {240, 32, 0}, {240, 48, 0}, {240, 80, 0}, {256, 0, 0}, {256, 16, 0}, {256, 32, 0}, {256, 48, 0}, {256, 64, 0}, {256, 80, 0}, {272, 0, 0}, {272, 16, 0}, {272, 48, 0}, {272, 64, 0}, {272, 80, 1}, {304, 496, 1}, {320, 208, 1}, {336, 192, 0}, {336, 208, 0}, {336, 496, 1}, {352, 208, 0}, {352, 224, 0}, {352, 480, 0}, {368, 208, 0}, {368, 224, 0}, {368, 240, 0}, {368, 480, 1}, {368, 496, 1}, {384, 0, 0}, {384, 208, 0}, {384, 224, 0}, {384, 240, 1}, {384, 496, 0}, {400, 0, 0}, {400, 16, 0}, {400, 192, 0}, {400, 208, 0}, {400, 224, 1}, {400, 240, 1}, {400, 480, 1}, {400, 496, 0}, {416, 0, 0}, {416, 16, 0}, {416, 192, 0}, {416, 208, 0}, {416, 224, 1}, {416, 256, 1}, {416, 496, 0}, {432, 192, 0}, {432, 208, 0}, {432, 224, 0}, {432, 464, 1}, {432, 480, 0}, {432, 496, 0}, {448, 176, 0}, {448, 192, 0}, {448, 208, 0}, {448, 224, 0}, {448, 240, 0}, {448, 256, 0}, {448, 272, 0}, {448, 400, 0}, {448, 416, 0}, {448, 464, 0}, {448, 480, 0}, {448, 496, 0}, {464, 0, 0}, {464, 176, 0}, {464, 192, 0}, {464, 256, 0}, {464, 272, 0}, {464, 288, 0}, {464, 304, 0}, {464, 320, 0}, {464, 336, 0}, {464, 368, 0}, {464, 384, 0}, {464, 400, 0}, {464, 416, 0}, {464, 464, 0}, {464, 480, 0}, {464, 496, 0}, {480, 0, 0}, {480, 16, 0}, {480, 160, 0}, {480, 176, 0}, {480, 272, 0}, {480, 288, 0}, {480, 304, 0}, {480, 320, 0}, {480, 352, 0}, {480, 368, 0}, {480, 384, 0}, {480, 416, 0}, {480, 432, 0}, {480, 464, 0}, {480, 480, 0}, {480, 496, 0}, {496, 16, 0}, {496, 32, 0}, {496, 48, 0}, {496, 96, 1}, {496, 112, 0}, {496, 128, 0}, {496, 144, 0}, {496, 160, 0}, {496, 176, 0}, {496, 192, 0}, {496, 256, 0}, {496, 272, 0}, {496, 288, 0}, {496, 352, 0}, {496, 368, 0}, {496, 432, 0}, {496, 448, 0}, {496, 464, 0}, {496, 480, 0}, {496, 496, 0}};
 constexpr int16_t LEVEL2_SUB2_FOXES[][2] = {{0, 0}};
 constexpr int16_t LEVEL2_SUB2_NESTS[][2] = {{0, 0}};
 constexpr uint32_t LEVEL2_SUB2_ARROWS[][4] = {
     {0x0u, 0x0u, 0x1C800000u, 0x0u}, {0x0u, 0x0u, 0x40200000u, 0x0u}, {0x0u, 0x0u, 0x10020300u, 0x0u}, {0x0u, 0x0u, 0x1C060300u, 0x0u},
     {0x0u, 0x0u, 0xC078180u, 0x0u}, {0x0u, 0x0u, 0x1E03D0C0u, 0x0u}, {0x0u, 0x0u, 0x38180C0u, 0x0u}, {0x0u, 0x0u, 0x83000060u, 0x0u},
-    {0x0u, 0x0u, 0x98000060u, 0x0u}, {0x0u, 0x0u, 0xF0000000u, 0x0u}, {0x0u, 0x0u, 0x0u, 0x0u}, {0x0u, 0x0u, 0xE4000000u, 0x0u},
-    {0x0u, 0x0u, 0x76000000u, 0x0u}, {0x0u, 0x0u, 0xC0000000u, 0x0u}, {0x0u, 0x0u, 0x58000050u, 0x0u}, {0x0u, 0x0u, 0x7000050u, 0x0u},
+    {0x0u, 0x0u, 0x98000060u, 0x0u}, {0x0u, 0x0u, 0xF0000000u, 0x0u}, {0x0u, 0x0u, 0x0u, 0x0u}, {0x0u, 0x0u, 0x0u, 0x0u},
+    {0x0u, 0x0u, 0x0u, 0x0u}, {0x0u, 0x0u, 0x0u, 0x0u}, {0x0u, 0x0u, 0x50u, 0x0u}, {0x0u, 0x0u, 0x7000050u, 0x0u},
     {0x0u, 0x0u, 0x78000040u, 0x0u}, {0x0u, 0x0u, 0xE0000044u, 0x0u}, {0x0u, 0x0u, 0xCC005044u, 0x0u}, {0x0u, 0x0u, 0x39805000u, 0x0u},
     {0x0u, 0x0u, 0xE0009000u, 0x0u}, {0x0u, 0x0u, 0x40008000u, 0x0u}, {0x0u, 0x0u, 0xBC010000u, 0x0u}, {0x0u, 0x0u, 0x20010002u, 0x0u},
     {0x0u, 0x0u, 0x78010006u, 0x0u}, {0x0u, 0x0u, 0x10004u, 0x0u}, {0x0u, 0x0u, 0x44008004u, 0x0u}, {0x0u, 0x0u, 0xC008001u, 0x0u},
@@ -640,22 +651,23 @@ constexpr uint32_t LEVEL2_SUB2_GRASSY[] = {
 };
 constexpr int16_t LEVEL2_SUB2_SPOTS[][3] = {{0, 0, 0}};
 constexpr int16_t LEVEL2_SUB2_INFINITIES[][2] = {{15, 27}};
-constexpr int16_t LEVEL2_SUB2_COINS[][2] = {{2, 16}, {4, 25}, {4, 28}, {6, 22}, {10, 30}, {12, 31}, {14, 31}, {19, 22}, {19, 25}, {19, 26}, {20, 14}, {21, 14}, {22, 15}, {25, 29}};
+constexpr int16_t LEVEL2_SUB2_COINS[][2] = {{2, 16}, {4, 25}, {4, 28}, {6, 22}, {19, 22}, {19, 25}, {19, 26}, {20, 14}, {21, 14}, {22, 15}, {25, 29}};
 constexpr int16_t LEVEL2_SUB2_GREENS[][2] = {{0, 0}};
 constexpr uint32_t LEVEL2_SUB2_YELLOW[] = {
     0x1C800000u, 0x40200000u, 0x10020300u, 0x1C060300u, 0xC078180u, 0x1E03D0C0u, 0x38180C0u, 0x83000060u,
-    0x98000060u, 0xF0000000u, 0x0u, 0xE4000000u, 0x76000000u, 0xC0000000u, 0x58000050u, 0x7000050u,
+    0x98000060u, 0xF0000000u, 0x0u, 0x0u, 0x0u, 0x0u, 0x50u, 0x7000050u,
     0x78000040u, 0xE0000044u, 0xCC005044u, 0x39805000u, 0xE0009000u, 0x40008000u, 0xBC010000u, 0x20010002u,
     0x78010006u, 0x10004u, 0x44008004u, 0xC008001u, 0x18400001u, 0x18400020u, 0x10200030u, 0x380030u,
 };
 constexpr int16_t LEVEL2_SUB2_ITEMS[][3] = {{0, 0, 0}};
 constexpr int16_t LEVEL2_SUB2_LOOSE[][3] = {{0, 0, 0}};
 constexpr int16_t LEVEL2_SUB2_FROGS[][2] = {{0, 0}};
+constexpr int16_t LEVEL2_SUB2_MAGES[][2] = {{0, 0}};
 
 constexpr Level LEVEL2_SUBS[] = {
-    {30, 25, LEVEL2_SUB0_SOLID, LEVEL2_SUB0_DECOR, LEVEL2_SUB0_GORILLAS, 0, LEVEL2_SUB0_BOXES, 7, LEVEL2_SUB0_FOXES, 0, LEVEL2_SUB0_NESTS, 0, 15, 1, LEVEL2_SUB0_ARROWS, LEVEL2_SUB0_GOLDS, 0, LEVEL2_SUB0_GRASSY, LEVEL2_SUB0_SPOTS, 30, nullptr, nullptr, 0, LEVEL2_SUB0_INFINITIES, 0, LEVEL2_SUB0_COINS, 29, LEVEL2_SUB0_GREENS, 2, LEVEL2_SUB0_YELLOW, LEVEL2_SUB0_ITEMS, 2, LEVEL2_SUB0_LOOSE, 0, LEVEL2_SUB0_FROGS, 0},
-    {36, 25, LEVEL2_SUB1_SOLID, LEVEL2_SUB1_DECOR, LEVEL2_SUB1_GORILLAS, 0, LEVEL2_SUB1_BOXES, 1, LEVEL2_SUB1_FOXES, 0, LEVEL2_SUB1_NESTS, 0, 27, 15, LEVEL2_SUB1_ARROWS, LEVEL2_SUB1_GOLDS, 0, LEVEL2_SUB1_GRASSY, LEVEL2_SUB1_SPOTS, 0, nullptr, nullptr, 0, LEVEL2_SUB1_INFINITIES, 0, LEVEL2_SUB1_COINS, 0, LEVEL2_SUB1_GREENS, 0, LEVEL2_SUB1_YELLOW, LEVEL2_SUB1_ITEMS, 1, LEVEL2_SUB1_LOOSE, 0, LEVEL2_SUB1_FROGS, 0},
-    {32, 32, LEVEL2_SUB2_SOLID, LEVEL2_SUB2_DECOR, LEVEL2_SUB2_GORILLAS, 0, LEVEL2_SUB2_BOXES, 214, LEVEL2_SUB2_FOXES, 0, LEVEL2_SUB2_NESTS, 0, 16, 7, LEVEL2_SUB2_ARROWS, LEVEL2_SUB2_GOLDS, 0, LEVEL2_SUB2_GRASSY, LEVEL2_SUB2_SPOTS, 0, nullptr, nullptr, 0, LEVEL2_SUB2_INFINITIES, 1, LEVEL2_SUB2_COINS, 14, LEVEL2_SUB2_GREENS, 0, LEVEL2_SUB2_YELLOW, LEVEL2_SUB2_ITEMS, 0, LEVEL2_SUB2_LOOSE, 0, LEVEL2_SUB2_FROGS, 0}
+    {30, 25, LEVEL2_SUB0_SOLID, LEVEL2_SUB0_DECOR, LEVEL2_SUB0_GORILLAS, 0, LEVEL2_SUB0_BOXES, 7, LEVEL2_SUB0_FOXES, 0, LEVEL2_SUB0_NESTS, 0, 15, 1, LEVEL2_SUB0_ARROWS, LEVEL2_SUB0_GOLDS, 0, LEVEL2_SUB0_GRASSY, LEVEL2_SUB0_SPOTS, 30, nullptr, nullptr, 0, LEVEL2_SUB0_INFINITIES, 0, LEVEL2_SUB0_COINS, 29, LEVEL2_SUB0_GREENS, 2, LEVEL2_SUB0_YELLOW, LEVEL2_SUB0_ITEMS, 2, LEVEL2_SUB0_LOOSE, 0, LEVEL2_SUB0_FROGS, 0, LEVEL2_SUB0_MAGES, 0},
+    {36, 25, LEVEL2_SUB1_SOLID, LEVEL2_SUB1_DECOR, LEVEL2_SUB1_GORILLAS, 0, LEVEL2_SUB1_BOXES, 1, LEVEL2_SUB1_FOXES, 0, LEVEL2_SUB1_NESTS, 0, 27, 15, LEVEL2_SUB1_ARROWS, LEVEL2_SUB1_GOLDS, 0, LEVEL2_SUB1_GRASSY, LEVEL2_SUB1_SPOTS, 0, nullptr, nullptr, 0, LEVEL2_SUB1_INFINITIES, 0, LEVEL2_SUB1_COINS, 66, LEVEL2_SUB1_GREENS, 1, LEVEL2_SUB1_YELLOW, LEVEL2_SUB1_ITEMS, 1, LEVEL2_SUB1_LOOSE, 0, LEVEL2_SUB1_FROGS, 0, LEVEL2_SUB1_MAGES, 0},
+    {32, 32, LEVEL2_SUB2_SOLID, LEVEL2_SUB2_DECOR, LEVEL2_SUB2_GORILLAS, 0, LEVEL2_SUB2_BOXES, 189, LEVEL2_SUB2_FOXES, 0, LEVEL2_SUB2_NESTS, 0, 16, 7, LEVEL2_SUB2_ARROWS, LEVEL2_SUB2_GOLDS, 0, LEVEL2_SUB2_GRASSY, LEVEL2_SUB2_SPOTS, 0, nullptr, nullptr, 0, LEVEL2_SUB2_INFINITIES, 1, LEVEL2_SUB2_COINS, 11, LEVEL2_SUB2_GREENS, 0, LEVEL2_SUB2_YELLOW, LEVEL2_SUB2_ITEMS, 0, LEVEL2_SUB2_LOOSE, 0, LEVEL2_SUB2_FROGS, 0, LEVEL2_SUB2_MAGES, 0}
 };
 constexpr int16_t LEVEL2_SUBNUMBERS[] = {0, 1, 2};
 
@@ -790,10 +802,11 @@ constexpr uint32_t LEVEL3_YELLOW[] = {
 constexpr int16_t LEVEL3_ITEMS[][3] = {{0, 0, 0}};
 constexpr int16_t LEVEL3_LOOSE[][3] = {{0, 0, 0}};
 constexpr int16_t LEVEL3_FROGS[][2] = {{0, 0}};
+constexpr int16_t LEVEL3_MAGES[][2] = {{0, 0}};
 
 const Level LEVELS[] = {
-    {137, 26, LEVEL1_SOLID, LEVEL1_DECOR, LEVEL1_GORILLAS, 4, LEVEL1_BOXES, 55, LEVEL1_FOXES, 2, LEVEL1_NESTS, 1, 2, 9, LEVEL1_ARROWS, LEVEL1_GOLDS, 3, LEVEL1_GRASSY, LEVEL1_SPOTS, 1, LEVEL1_SUBS, LEVEL1_SUBNUMBERS, 3, LEVEL1_INFINITIES, 0, LEVEL1_COINS, 12, LEVEL1_GREENS, 1, LEVEL1_YELLOW, LEVEL1_ITEMS, 0, LEVEL1_LOOSE, 0, LEVEL1_FROGS, 0},
-    {186, 32, LEVEL2_SOLID, LEVEL2_DECOR, LEVEL2_GORILLAS, 12, LEVEL2_BOXES, 326, LEVEL2_FOXES, 5, LEVEL2_NESTS, 1, 3, 14, LEVEL2_ARROWS, LEVEL2_GOLDS, 3, LEVEL2_GRASSY, LEVEL2_SPOTS, 1, LEVEL2_SUBS, LEVEL2_SUBNUMBERS, 3, LEVEL2_INFINITIES, 1, LEVEL2_COINS, 137, LEVEL2_GREENS, 7, LEVEL2_YELLOW, LEVEL2_ITEMS, 5, LEVEL2_LOOSE, 26, LEVEL2_FROGS, 2},
-    {144, 14, LEVEL3_SOLID, LEVEL3_DECOR, LEVEL3_GORILLAS, 7, LEVEL3_BOXES, 8, LEVEL3_FOXES, 3, LEVEL3_NESTS, 1, 4, 2, LEVEL3_ARROWS, LEVEL3_GOLDS, 0, LEVEL3_GRASSY, LEVEL3_SPOTS, 0, nullptr, nullptr, 0, LEVEL3_INFINITIES, 0, LEVEL3_COINS, 0, LEVEL3_GREENS, 0, LEVEL3_YELLOW, LEVEL3_ITEMS, 0, LEVEL3_LOOSE, 0, LEVEL3_FROGS, 0}
+    {137, 26, LEVEL1_SOLID, LEVEL1_DECOR, LEVEL1_GORILLAS, 4, LEVEL1_BOXES, 56, LEVEL1_FOXES, 2, LEVEL1_NESTS, 1, 2, 9, LEVEL1_ARROWS, LEVEL1_GOLDS, 3, LEVEL1_GRASSY, LEVEL1_SPOTS, 1, LEVEL1_SUBS, LEVEL1_SUBNUMBERS, 3, LEVEL1_INFINITIES, 0, LEVEL1_COINS, 161, LEVEL1_GREENS, 1, LEVEL1_YELLOW, LEVEL1_ITEMS, 0, LEVEL1_LOOSE, 0, LEVEL1_FROGS, 0, LEVEL1_MAGES, 0},
+    {186, 32, LEVEL2_SOLID, LEVEL2_DECOR, LEVEL2_GORILLAS, 13, LEVEL2_BOXES, 326, LEVEL2_FOXES, 5, LEVEL2_NESTS, 1, 3, 14, LEVEL2_ARROWS, LEVEL2_GOLDS, 3, LEVEL2_GRASSY, LEVEL2_SPOTS, 1, LEVEL2_SUBS, LEVEL2_SUBNUMBERS, 3, LEVEL2_INFINITIES, 1, LEVEL2_COINS, 138, LEVEL2_GREENS, 7, LEVEL2_YELLOW, LEVEL2_ITEMS, 5, LEVEL2_LOOSE, 26, LEVEL2_FROGS, 4, LEVEL2_MAGES, 1},
+    {144, 14, LEVEL3_SOLID, LEVEL3_DECOR, LEVEL3_GORILLAS, 7, LEVEL3_BOXES, 8, LEVEL3_FOXES, 3, LEVEL3_NESTS, 1, 4, 2, LEVEL3_ARROWS, LEVEL3_GOLDS, 0, LEVEL3_GRASSY, LEVEL3_SPOTS, 0, nullptr, nullptr, 0, LEVEL3_INFINITIES, 0, LEVEL3_COINS, 0, LEVEL3_GREENS, 0, LEVEL3_YELLOW, LEVEL3_ITEMS, 0, LEVEL3_LOOSE, 0, LEVEL3_FROGS, 0, LEVEL3_MAGES, 0}
 };
 constexpr uint8_t LEVEL_COUNT = sizeof(LEVELS) / sizeof(LEVELS[0]);

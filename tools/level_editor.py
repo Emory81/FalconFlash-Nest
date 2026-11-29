@@ -25,7 +25,7 @@ ART = levels.ROOT / "include" / "art" / "super-flashy-birds"
 ICON = Path(__file__).resolve().with_suffix(".ico")
 ARROWS = levels.ARROWS            # "RLUD"
 ANGLES = (0, 180, 90, 270)        # counterclockwise, from art pointing right
-BOXES = "BMmb"
+BOXES = levels.BOXES
 SPRITE_CHARS = "SNGgFfOICcPThzkA"
 ZOOMS = (1, 2, 3, 4)
 UNDO_LIMIT = 200
@@ -37,18 +37,22 @@ PALETTE = [
     ("Direction blocks", [("R", "Right"), ("L", "Left"), ("U", "Up"),
                           ("D", "Down")]),
     ("Boxes", [("B", "Box"), ("M", "Mystery box"), ("m", "Magic bean box"),
-               ("b", "Coin brick")]),
+               ("b", "Coin brick"), ("W", "Mystery box: pocket watch")]),
     ("Throwables", [("P", "Cardboard box"), ("T", "Tennis ball")]),
     ("Characters", [("S", "Player start"), ("N", "Nest (goal)"),
                     ("G", "Gorilla"), ("g", "Red gorilla"), ("F", "Fox"),
-                    ("A", "Rat"), ("f", "Glow frog")]),
+                    ("A", "Rat"), ("f", "Glow frog"),
+                    ("w", "MagiCcoon")]),
     ("Collectibles", [("C", "Coin"), ("O", "Golden egg"),
                       ("I", "Infinity egg"), ("c", "Green egg (life)"),
                       ("h", "Red egg (hearts)"), ("z", "Blue egg (speed)"),
-                      ("k", "Rotten egg (rat)")]),
+                      ("k", "Rotten egg (rat)"),
+                      ("V", "Pocket watch")]),
 ]
 NAMES = {ch: name for _, items in PALETTE for ch, name in items}
 NAMES.update({d: f"Bean spot for sublevel {d}" for d in "0123456789"})
+NAMES.update({box: f"Mystery box: {NAMES[thing].split(' (')[0].lower()}"
+              for thing, box in levels.MYSTERY_OF.items()})
 
 
 # --------------------------------------------------------------------- files
@@ -185,12 +189,22 @@ class Art:
             "G": load("Gorilla.png"), "g": load("RedGorilla.png"),
             "F": load("Fox.png"), "C": load("Coin.png"),
             "f": load("GlowFrog.png"),
+            "w": load("MagiCcoon.png"),
             "O": load("GoldenEgg.png"), "I": load("InfinityEgg.png"),
             "c": load("GreenEgg.png"), "h": load("RedEgg.png"),
             "z": load("BlueEgg.png"), "A": load("Rat.png"),
+            "V": load("PocketWatch.png"),
             # the game draws it as a red egg until it wakes; show it cracking
             "k": load("CrackingEgg.png"),
         }
+        # filled mystery boxes: what is inside, small, in the corner
+        for thing, box in levels.MYSTERY_OF.items():
+            filled = mystery.copy()
+            inside = self.sprites[thing].convert("RGBA")
+            inside.thumbnail((10, 10), Image.NEAREST)
+            filled.alpha_composite(inside, (TILE - inside.width,
+                                            TILE - inside.height))
+            self.sprites[box] = filled
         for digit in "0123456789":
             spot = Image.new("RGBA", (TILE, TILE), (0, 0, 0, 0))
             draw = ImageDraw.Draw(spot)
@@ -230,8 +244,7 @@ def tile_keys(section):
             return grid[rows - 1 - row][col]
         return "."
 
-    dirt = {(c, r) for c in range(width) for r in range(rows)
-            if levels.is_dirt(cell, c, r, width, rows)}
+    dirt = levels.dirt_cells(cell, width, rows)
     solid, arrows, yellow = [], [], []
     for col in range(width):
         s_mask = y_mask = 0
@@ -832,6 +845,10 @@ class Editor:
         if ch == "S":  # there is only one start per map
             for row in grid:
                 row[:] = ["." if c == "S" else c for c in row]
+        # an egg, coin or throwable placed on a mystery box goes inside it
+        if (ch in levels.MYSTERY_OF
+                and grid[y][x] in tuple("M" + levels.MYSTERY)):
+            ch = levels.MYSTERY_OF[ch]
         grid[y][x] = ch
 
     def press(self, event, button):

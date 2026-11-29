@@ -27,6 +27,8 @@ It opens `level1.txt` (or pass another file) and needs Pillow
 (`pip install pillow`). Left-click or drag to place, right-click to erase,
 Shift+drag to fill an area, middle-click to pick up the block under the mouse.
 The arrow keys pick the direction block pointing that way.
+To fill a mystery box, place a coin, egg, cardboard box or tennis ball on top
+of it; only that comes out in the game. Placing a mystery box again empties it.
 Keys: `E` switches the eraser on and off, `1` grass (press again for yellow
 grass), `2` dirt, `3` box, `4` mystery box, `5` coin.
 Enemies, the start, the nest, cardboard boxes and tennis balls are shown where
@@ -58,14 +60,20 @@ are padded with air, so you don't need trailing dots.
 | `c` | green egg (extra life; hangs where you draw it) |
 | `F` | fox |
 | `f` | glow frog (hops faster the nearer you get, sometimes sideways; stomp it) |
+| `w` | MagiCcoon (stands and fires red blasts; teleports nearby every 7 s; stomp it) |
 | `A` | rat (waits until you come near, then chases you) |
 | `h` | red egg (refills hearts; hangs where you draw it) |
 | `z` | blue egg (speed boost; hangs where you draw it) |
 | `k` | rotten egg (looks like a red egg; a rat hatches when you come near) |
+| `V` | pocket watch (stops enemies and the timers; hangs where you draw it) |
 | `B` | box (breaks when bumped from below) |
 | `M` | mystery box (hatches an egg: red refills hearts, blue is speed, green is an extra life, or sometimes a rat) |
 | `m` | magic bean box (pushes out a bean) |
 | `b` | coin brick (looks like a box; gives one coin, then darkens and stays) |
+| `q` `o` `i` | mystery box holding a coin, golden egg or infinity egg |
+| `e` `r` `u` `n` | mystery box holding a green, red, blue or rotten egg |
+| `p` `t` | mystery box holding a cardboard box or tennis ball |
+| `W` | mystery box holding a pocket watch (stops enemies and the timers as long as a blue egg lasts) |
 | `P` | cardboard box (push, carry and throw; stuns enemies) |
 | `T` | tennis ball (like the cardboard box, but kills enemies) |
 | `0`-`9` | bean spot: a vine from here leads to that sublevel |
@@ -107,10 +115,11 @@ XXXXXXXXXXXX..XX
   them. One that touches an `X` (beside, above or below), or touches another
   grassy direction block, is drawn grassy.
 - **Dirt:** only the cells you mark with `H` are drawn, so fill in every cell
-  you want. A coin or egg with `H` on both sides keeps the dirt behind it, and
-  so does a coin, egg or start point with `H` on three or more of its four
-  sides. A coin or enemy (`C`, `G`, `g`, `F`) needs `H` on only two of its
-  four sides, any two. An `H` directly under an `X` is drawn shaded, and so are the edges
+  you want. Coins, eggs, enemies, the start and nest, cardboard boxes and tennis
+  balls keep the background behind them by group: all the ones touching each
+  other are judged together, and get it if more of the cells around the outside
+  of the group are `H` than open air (solid blocks count neither way). One with
+  `H` on two opposite sides always keeps it. An `H` directly under an `X` is drawn shaded, and so are the edges
   and corners of an `H` that border open sky.
 - **Golden eggs in the nest:** each golden egg you have collected on the
   level shows up sitting in the goal nest. Infinity eggs don't.

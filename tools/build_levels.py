@@ -39,6 +39,7 @@ SYMBOLS = {
     "D": "direction block, passable moving down",
     "F": "fox",
     "f": "glow frog",
+    "w": "MagiCcoon",
     "B": "box",
     "M": "mystery box",
     "m": "magic bean box",
@@ -48,9 +49,27 @@ SYMBOLS = {
     "h": "red egg (refills hearts)",
     "z": "blue egg (speed boost)",
     "k": "rotten egg (a rat hatches from it)",
+    "V": "pocket watch (stops time)",
     "A": "rat",
+    "q": "mystery box holding a coin",
+    "o": "mystery box holding a golden egg",
+    "i": "mystery box holding an infinity egg",
+    "e": "mystery box holding a green egg",
+    "r": "mystery box holding a red egg",
+    "u": "mystery box holding a blue egg",
+    "n": "mystery box holding a rotten egg",
+    "p": "mystery box holding a cardboard box",
+    "t": "mystery box holding a tennis ball",
+    "W": "mystery box holding a pocket watch",
     **{d: f"bean spot for sublevel {d}" for d in "0123456789"},
 }
+
+# Mystery boxes with a chosen thing inside, in the order of BoxContent in the
+# game, and the symbol of the thing each one holds.
+MYSTERY = "qoierunptW"
+MYSTERY_OF = dict(zip("COIchzkPTV", MYSTERY))
+BOXES = "BMmb" + MYSTERY
+HIDDEN_GOLD_ROW = -100  # see HIDDEN_GOLD_ROW in the game
 
 ARROWS = "RLUD"      # order of the masks in Level::arrows
 MAX_PIT = 7          # tiles a running jump clears
@@ -109,21 +128,50 @@ def parse(path: Path):
     return main_level, warnings
 
 
-def is_dirt(cell, col, row, width, rows):
-    """Whether dirt is drawn in this cell: an H, or something inside a hill that
-    keeps the dirt behind it. cell(col, row) gives the symbol, row 0 at the
-    bottom. The level editor uses this too."""
-    ch = cell(col, row)
-    if ch == "H" or (ch in "OIChcz0123456789" and 0 < col < width - 1
-                     and cell(col - 1, row) == "H"
-                     and cell(col + 1, row) == "H"):
-        return True
-    sides = sum(0 <= c < width and 0 <= r < rows and cell(c, r) == "H"
-                for c, r in ((col - 1, row), (col + 1, row),
-                             (col, row - 1), (col, row + 1)))
-    # Coins and enemies need only two sides.
-    return ((ch in "SOIChcz" and sides >= 3)
-            or (ch in "CGgFfPTkA" and sides >= 2))
+# Things with open space around them, which can have the background behind.
+LOOSE_THINGS = "SNGgFfwOICcPThzkVA0123456789"
+
+
+def dirt_cells(cell, width, rows):
+    """The cells that show dirt, as {(col, row)}: every H, and every group of
+    touching coins, eggs, characters and the like that has more H than open air
+    around its outside. Solid ground and boxes around it count neither way.
+    One with H on two opposite sides keeps it too, so a line of H that crosses
+    it is not broken.
+    cell(col, row) gives the symbol, row 0 at the bottom. The level editor uses
+    this too."""
+    dirt, seen = set(), set()
+    for col in range(width):
+        for row in range(rows):
+            ch = cell(col, row)
+            if ch == "H":
+                dirt.add((col, row))
+            elif ch in LOOSE_THINGS and (
+                    (0 < col < width - 1 and cell(col - 1, row) == "H"
+                     and cell(col + 1, row) == "H")
+                    or (0 < row < rows - 1 and cell(col, row - 1) == "H"
+                        and cell(col, row + 1) == "H")):
+                dirt.add((col, row))
+            if ch not in LOOSE_THINGS or (col, row) in seen:
+                continue
+            group, todo, around = [], [(col, row)], {}
+            seen.add((col, row))
+            while todo:
+                c, r = todo.pop()
+                group.append((c, r))
+                for near in ((c - 1, r), (c + 1, r), (c, r - 1), (c, r + 1)):
+                    if not (0 <= near[0] < width and 0 <= near[1] < rows):
+                        continue
+                    other = cell(*near)
+                    if other not in LOOSE_THINGS:
+                        around[near] = other
+                    elif near not in seen:
+                        seen.add(near)
+                        todo.append(near)
+            edge = list(around.values())
+            if edge.count("H") > edge.count("."):
+                dirt.update(group)
+    return dirt
 
 
 def parse_map(lines, is_sub):
@@ -154,6 +202,7 @@ def parse_map(lines, is_sub):
         return grid[rows - 1 - row][col]
 
     solid, decor, arrows, yellow = [], [], [], []
+    dirt = dirt_cells(cell, width, rows)
     for col in range(width):
         a_masks = [0] * len(ARROWS)
         s_mask = d_mask = y_mask = 0
@@ -168,7 +217,7 @@ def parse_map(lines, is_sub):
                 s_mask |= 1 << row
                 a_masks[ARROWS.index("U")] |= 1 << row
                 y_mask |= 1 << row
-            elif is_dirt(cell, col, row, width, rows):
+            elif (col, row) in dirt:
                 d_mask |= 1 << row  # keeps the dirt behind when inside a hill
         solid.append(s_mask)
         decor.append(d_mask)
@@ -179,7 +228,7 @@ def parse_map(lines, is_sub):
         return row >= 0 and (solid[col] >> row) & 1
 
     def holds(col, row):  # ground, or a brick or mystery box
-        return row >= 0 and (is_solid(col, row) or cell(col, row) in "BMmb")
+        return row >= 0 and (is_solid(col, row) or cell(col, row) in BOXES)
 
     def stand_row(what, col, row):
         """Row of the cell the thing ends up in: it drops onto the first
@@ -192,7 +241,7 @@ def parse_map(lines, is_sub):
 
     starts, nests, gorillas, foxes, boxes, golds = [], [], [], [], [], []
     spots, infinities, coins, greens, items = [], [], [], [], []
-    frogs = []
+    frogs, mages = [], []
     cardboard = set()  # cells a cardboard box ends up in
     loose = []         # eggs and rats placed in the map
     for col in range(width):
@@ -209,6 +258,8 @@ def parse_map(lines, is_sub):
                 foxes.append((col, stand_row("F (fox)", col, row)))
             elif ch == "f":
                 frogs.append((col, stand_row("f (glow frog)", col, row)))
+            elif ch == "w":
+                mages.append((col, stand_row("w (MagiCcoon)", col, row)))
             elif ch == "O":
                 golds.append((col, row))  # stays where it is drawn
             elif ch == "I":
@@ -225,6 +276,8 @@ def parse_map(lines, is_sub):
                 loose.append((col, stand_row("k (rotten egg)", col, row), 2))
             elif ch == "A":
                 loose.append((col, stand_row("A (rat)", col, row), 3))
+            elif ch == "V":
+                loose.append((col, row, 4))  # stays where it is drawn
             elif ch in ("P", "T"):
                 # These also come to rest on a cardboard box, so they stack.
                 # Rows are read bottom up, so the one below is already placed.
@@ -238,9 +291,12 @@ def parse_map(lines, is_sub):
                 if ch == "P":
                     cardboard.add((col, at))
                 items.append((col, at, 1 if ch == "T" else 0))
-            elif ch in ("B", "M", "m", "b"):
-                kind = {"B": 0, "M": 1, "m": 2, "b": 3}[ch]
+            elif ch in tuple(BOXES):
+                kind = ({"B": 0, "M": 1, "m": 2, "b": 3}[ch] if ch not in MYSTERY
+                        else 4 + MYSTERY.index(ch))
                 boxes.append((col * TILE, row * TILE, kind))
+                if ch == MYSTERY_OF["O"]:  # counted with the golden eggs
+                    golds.append((col, HIDDEN_GOLD_ROW - row))
             elif ch.isdigit():
                 # on the top line it marks the whole column (row -1)
                 spots.append((col, -1 if row == rows - 1 else row, int(ch)))
@@ -273,7 +329,7 @@ def parse_map(lines, is_sub):
         "yellow": yellow,
         "spots": spots, "infinities": infinities,
         "coins": coins, "greens": greens, "items": items,
-        "loose": loose, "frogs": frogs,
+        "loose": loose, "frogs": frogs, "mages": mages,
     }, warnings
 
 
@@ -331,6 +387,7 @@ def emit_map(lines, p, lv):
     lines.append(f"constexpr int16_t {p}_ITEMS[][3] = {{{pairs(lv['items'] or [(0, 0, 0)])}}};")
     lines.append(f"constexpr int16_t {p}_LOOSE[][3] = {{{pairs(lv['loose'] or [(0, 0, 0)])}}};")
     lines.append(f"constexpr int16_t {p}_FROGS[][2] = {{{pairs(lv['frogs'] or [(0, 0)])}}};")
+    lines.append(f"constexpr int16_t {p}_MAGES[][2] = {{{pairs(lv['mages'] or [(0, 0)])}}};")
     lines.append("")
 
 
@@ -344,7 +401,8 @@ def initializer(p, lv, subs="nullptr, nullptr, 0"):
             f"{p}_COINS, {len(lv['coins'])}, {p}_GREENS, {len(lv['greens'])}, "
             f"{p}_YELLOW, {p}_ITEMS, {len(lv['items'])}, "
             f"{p}_LOOSE, {len(lv['loose'])}, "
-            f"{p}_FROGS, {len(lv['frogs'])}}}")
+            f"{p}_FROGS, {len(lv['frogs'])}, "
+            f"{p}_MAGES, {len(lv['mages'])}}}")
 
 
 def emit(levels):
@@ -372,7 +430,8 @@ def emit(levels):
         "  uint8_t gorillaCount;",
         "  const int16_t (*boxes)[3];        // {x px, bottom px above the map bottom,",
         "                                    //  0 brick / 1 mystery / 2 magic bean",
-        "                                    //  / 3 coin brick}",
+        "                                    //  / 3 coin brick / 4 on: mystery",
+        "                                    //  box with a chosen thing inside}",
         "  uint16_t boxCount;",
         "  const int16_t (*foxes)[2];        // {column, row}",
         "  uint8_t foxCount;",
@@ -399,10 +458,13 @@ def emit(levels):
         "  const int16_t (*items)[3];        // {column, row, 0 box / 1 tennis ball}",
         "  uint8_t itemCount;",
         "  const int16_t (*loose)[3];        // {column, row, 0 red egg / 1 blue",
-        "                                    //  / 2 rotten egg / 3 rat}",
+        "                                    //  / 2 rotten egg / 3 rat",
+        "                                    //  / 4 pocket watch}",
         "  uint16_t looseCount;",
         "  const int16_t (*frogs)[2];        // glow frogs {column, row}",
         "  uint8_t frogCount;",
+        "  const int16_t (*mages)[2];        // MagiCcoons {column, row}",
+        "  uint8_t mageCount;",
         "};",
         "",
         f"constexpr uint8_t LEVEL_MAX_GORILLAS = {most('gorillas')};",
@@ -412,13 +474,17 @@ def emit(levels):
         f"constexpr uint16_t LEVEL_MAX_SPECIALS = {specials};",
         f"constexpr uint8_t LEVEL_MAX_FOXES = {most('foxes')};",
         f"constexpr uint8_t LEVEL_MAX_FROGS = {most('frogs')};",
+        f"constexpr uint8_t LEVEL_MAX_MAGES = {most('mages')};",
         f"constexpr int16_t LEVEL_MAX_ROWS = {max(lv['rows'] for lv in maps)};",
         f"constexpr uint8_t LEVEL_MAX_NESTS = {most('nests')};",
         f"constexpr uint8_t LEVEL_MAX_GOLDS = {most('golds')};",
         f"constexpr uint8_t LEVEL_MAX_INFINITIES = {most('infinities')};",
         f"constexpr uint16_t LEVEL_MAX_COINS = {most('coins')};",
         f"constexpr uint8_t LEVEL_MAX_GREENS = {most('greens')};",
-        f"constexpr uint8_t LEVEL_MAX_ITEMS = {most('items')};",
+        # placed boxes and balls, plus those waiting inside mystery boxes
+        "constexpr uint8_t LEVEL_MAX_ITEMS = %d;" % max(
+            [len(lv["items"]) + sum(b[2] in (11, 12) for b in lv["boxes"])
+             for lv in maps] + [1]),
         "",
     ]
     entries = []

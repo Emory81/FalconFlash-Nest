@@ -697,6 +697,10 @@ void SuperFlashyAssets::release() {
   frog.release();
   frogPuffed.release();
   frogLeaping.release();
+  mage.release();
+  mageFire.release();
+  mageBlast.release();
+  pocketWatch.release();
   sky.release();
 }
 
@@ -949,7 +953,11 @@ bool loadSuperFlashyAssets(SuperFlashyAssets& assets, bool withSky) {
       load("golf/egg_down.rgb565", "rgb565", assets.golfEggDown) &&
       load("super/frog.rgb565", "rgb565", assets.frog) &&
       load("super/frog_puffed.rgb565", "rgb565", assets.frogPuffed) &&
-      load("super/frog_leaping.rgb565", "rgb565", assets.frogLeaping);
+      load("super/frog_leaping.rgb565", "rgb565", assets.frogLeaping) &&
+      load("super/mage.rgb565", "rgb565", assets.mage) &&
+      load("super/mage_fire.rgb565", "rgb565", assets.mageFire) &&
+      load("super/mage_blast.rgb565", "rgb565", assets.mageBlast) &&
+      load("super/pocket_watch.rgb565", "rgb565", assets.pocketWatch);
   if (ok && withSky) {
     ok = load("super/sky.rle", "rle332", assets.sky);
   }
@@ -1125,6 +1133,18 @@ uint16_t sfbFrogPuffedHeight = 0;
 const uint16_t* sfbFrogLeaping = nullptr;
 uint16_t sfbFrogLeapingWidth = 0;
 uint16_t sfbFrogLeapingHeight = 0;
+const uint16_t* sfbMage = nullptr;
+uint16_t sfbMageWidth = 0;
+uint16_t sfbMageHeight = 0;
+const uint16_t* sfbMageFire = nullptr;
+uint16_t sfbMageFireWidth = 0;
+uint16_t sfbMageFireHeight = 0;
+const uint16_t* sfbMageBlast = nullptr;
+uint16_t sfbMageBlastWidth = 0;
+uint16_t sfbMageBlastHeight = 0;
+const uint16_t* sfbPocketWatch = nullptr;
+uint16_t sfbPocketWatchWidth = 0;
+uint16_t sfbPocketWatchHeight = 0;
 const uint16_t* sfbSkyRows = nullptr;
 const uint8_t* sfbSkyRuns = nullptr;
 
@@ -1202,6 +1222,12 @@ void bindSuperFlashyArt(const SuperFlashyAssets& assets) {
          sfbFrogPuffedHeight);
   setArt(assets.frogLeaping, sfbFrogLeaping, sfbFrogLeapingWidth,
          sfbFrogLeapingHeight);
+  setArt(assets.mage, sfbMage, sfbMageWidth, sfbMageHeight);
+  setArt(assets.mageFire, sfbMageFire, sfbMageFireWidth, sfbMageFireHeight);
+  setArt(assets.mageBlast, sfbMageBlast, sfbMageBlastWidth,
+         sfbMageBlastHeight);
+  setArt(assets.pocketWatch, sfbPocketWatch, sfbPocketWatchWidth,
+         sfbPocketWatchHeight);
   sfbSkyRows = nullptr;
   sfbSkyRuns = nullptr;
   if (assets.sky.data != nullptr && assets.sky.size >= 6 + sfbSkyHeight * 2) {
@@ -1254,6 +1280,11 @@ bool switchFlappyBackground(FlappyAssets& assets, bool night) {
   return loadOneImage(night ? "flappy/background_night.rgb332"
                             : "flappy/background_day.rgb332",
                       "rgb332", 320, 240, assets.background, entries, count);
+}
+
+bool loadBootLogo(GameAssetImage& logo) {
+  logo.release();
+  return loadGameAssetImage("boot/falcon_logo.rgb565", "rgb565", logo);
 }
 
 bool loadDeskSpotifyLogo(GameAssetImage& logo) {

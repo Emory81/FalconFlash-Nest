@@ -27,7 +27,7 @@ constexpr int16_t TILE_TOP = 36;
 // Rows of three. The screen shows two rows and scrolls to the others.
 constexpr const char* GAME_NAMES[] = {
     "Flappy Falcon", "Flashy Birds", "Flashy Golf",
-    "Tic Tac Toe",   "Rock Paper",   "Runner",
+    "Tic Tac Toe",   "Rock Paper",   "Flashy Dash",
     "Brick Breaker", "Guitar Hero",  "Pong",
     "Checkers",      "Chess",
     "Gallery"};

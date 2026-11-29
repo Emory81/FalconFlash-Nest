@@ -23,7 +23,7 @@
 //   Checkers, Chess:      as Tic Tac Toe (hold BTN1: pick up / move)
 //   Rock Paper Scissors:  BTN1 rock, BTN2 paper, BTN3 scissors, BTN4 day/night
 //   Brick Breaker:        BTN1 left, BTN4 right, BTN3 launch
-//   Runner:               BTN3 jump, hold BTN2 to duck, BTN1/4 edge back and
+//   Flashy Dash:          BTN3 jump, hold BTN2 to duck, BTN1/4 edge back and
 //                         forth a little
 //   Pong:                 BTN1 up, BTN2 down, BTN3 serve
 //   Flashy Golf:          BTN1 flap left, BTN4 flap right, BTN2 restart,
@@ -393,7 +393,7 @@ constexpr int16_t PADDLE_W = 48;
 constexpr int16_t PADDLE_Y = 224;
 constexpr float PADDLE_SPEED = 10.0f;
 
-// ---- Runner -----------------------------------------------------------------
+// ---- Flashy Dash ------------------------------------------------------------
 constexpr int16_t GROUND_Y = 200;
 constexpr int16_t RUNNER_X = 36;        // where the bird starts
 constexpr float RUNNER_REACH = 18.0f;   // how far it can edge from there
@@ -403,6 +403,12 @@ constexpr float RUNNER_GRAVITY = 0.7f;
 constexpr float RUNNER_START_SPEED = 4.0f;  // px per frame
 constexpr float RUNNER_TOP_SPEED = 11.0f;
 constexpr float RUNNER_SPEED_UP = 0.006f;   // added every frame
+// Glow frogs hop all the time: jump them while low, or duck under them while
+// high.
+constexpr int16_t DASH_FROG_W = 22;
+constexpr int16_t DASH_FROG_H = 20;
+constexpr float DASH_FROG_LIFT = 30.0f;  // top of the hop
+constexpr uint8_t DASH_FROG_TICKS = 32;  // one hop
 
 struct Obstacle {
   bool active;
@@ -411,6 +417,8 @@ struct Obstacle {
   int16_t w;
   int16_t h;
   bool red;  // red gorillas, for variety
+  bool frog;
+  uint8_t age;  // frames into the frog's hop
 };
 
 // A w x h sprite with its top-left at (x, y), stretched to destW x destH.
@@ -501,6 +509,12 @@ void drawSpunEgg(TFT_eSPI& d, float cx, float cy, float angle) {
 
 // Red gorillas shuffle from side to side as they come: how far from o.x one is
 // right now. The others stay put.
+float frogLift(const Obstacle& o) {
+  if (!o.frog) return 0.0f;
+  const float u = o.age / static_cast<float>(DASH_FROG_TICKS);
+  return 4.0f * DASH_FROG_LIFT * u * (1.0f - u);
+}
+
 float sway(const Obstacle& o) {
   return o.red && !o.flying ? 14.0f * sinf(o.x / 24.0f) : 0.0f;
 }
@@ -1590,12 +1604,19 @@ void runRunner(TFT_eSPI& display) {
           if (o.active) continue;
           const bool flying = distance > 1500 && random(4) == 0;
           // A swooping falcon, or one or two gorillas (sometimes red ones).
-          const bool pair = !flying && distance > 800 && random(3) == 0;
+          const bool frog = !flying && distance > 300 && random(4) == 0;
+          const bool pair =
+              !flying && !frog && distance > 800 && random(3) == 0;
           o = {true, flying, static_cast<float>(W),
-               static_cast<int16_t>(flying ? 28
-                                           : sfbGorillaWidth * (pair ? 2 : 1)),
-               static_cast<int16_t>(flying ? 20 : sfbGorillaHeight),
-               random(3) == 0};
+               static_cast<int16_t>(
+                   frog     ? DASH_FROG_W
+                   : flying ? 28
+                            : sfbGorillaWidth * (pair ? 2 : 1)),
+               static_cast<int16_t>(frog     ? DASH_FROG_H
+                                    : flying ? 20
+                                             : sfbGorillaHeight),
+               !frog && random(3) == 0, frog,
+               static_cast<uint8_t>(random(DASH_FROG_TICKS))};
           nextGap = speed * 30 + 60 + random(100);
           break;
         }
@@ -1606,7 +1627,9 @@ void runRunner(TFT_eSPI& display) {
         if (!o.active) continue;
         o.x -= speed;
         if (o.x + o.w < 0) o.active = false;
-        const float bottom = o.flying ? GROUND_Y - FLY_HEIGHT : GROUND_Y;
+        if (o.frog) o.age = (o.age + 1) % DASH_FROG_TICKS;
+        const float bottom =
+            o.flying ? GROUND_Y - FLY_HEIGHT : GROUND_Y - frogLift(o);
         // A few pixels of grace around the enemies' pictures.
         const float at = o.x + sway(o);
         if (at + 3 < x + 24 && at + o.w - 3 > x + 8 &&
@@ -1638,7 +1661,15 @@ void runRunner(TFT_eSPI& display) {
       for (const auto& o : obstacles) {
         if (!o.active) continue;
         const int16_t ox = static_cast<int16_t>(o.x + sway(o));
-        if (o.flying) {  // facing the bird it is flying at
+        if (o.frog) {  // the art faces left, at the bird
+          const int16_t feet = GROUND_Y - static_cast<int16_t>(frogLift(o));
+          if (feet < GROUND_Y - 4) {
+            drawArt(d, ox - 1, feet - 25, 24, 25, sfbFrogLeaping);
+          } else {
+            drawArt(d, ox, feet - DASH_FROG_H, DASH_FROG_W, DASH_FROG_H,
+                    sfbFrog);
+          }
+        } else if (o.flying) {  // facing the bird it is flying at
           const uint16_t* const frames[] = {assets.birdOpen.pixels(),
                                             assets.birdTransition.pixels(),
                                             assets.birdClosed.pixels()};
@@ -1710,7 +1741,7 @@ void runFlashyGolf(TFT_eSPI& display) {
 
   GolfBall ball = {};
   GolfHole hole = {};
-  float restX = 0, restY = 0, camera = 0;
+  float camera = 0;
   float lift = 0;  // how far the view is raised: 0 or below
   float tilt = 0;  // radians, clockwise
   uint16_t flaps = 0;
@@ -1733,8 +1764,6 @@ void runFlashyGolf(TFT_eSPI& display) {
         }
       }
     }
-    restX = ball.x;
-    restY = ball.y;
     camera = constrain(ball.x - W / 2, 0.0f, level.columns * 16.0f - W);
     lift = 0;
     flaps = 0;
@@ -1821,13 +1850,9 @@ void runFlashyGolf(TFT_eSPI& display) {
           saveGolfBest(chosen, flaps);
         }
         audioPlayTone(flaps <= level.silver ? 1320 : 880, 200);
-      } else if (ball.y > H + 20) {  // down a pit
-        ball = {restX, restY, 0, 0, 0, 1};
-        tilt = 0;
+      } else if (ball.y > H + 20) {  // down a pit: the hole starts over
+        start();
         audioPlayTone(200, 200);
-      } else if (resting) {
-        restX = ball.x;
-        restY = ball.y;
       }
     }
     const float target =
@@ -1871,7 +1896,12 @@ void runFlashyGolf(TFT_eSPI& display) {
                   wing > 0 ? golfEggDown : golfEggUp);
 
       char line[48];
-      snprintf(line, sizeof(line), "Level %u   Flaps %u", chosen + 1, flaps);
+      char record[8] = "--";
+      if (best[chosen] != 0) {
+        snprintf(record, sizeof(record), "%u", best[chosen]);
+      }
+      snprintf(line, sizeof(line), "Level %u  Flaps %u  Best %s", chosen + 1,
+               flaps, record);
       text(d, line, 6, 8, TFT_BLACK, 1, ML_DATUM);
       golfStar(d, W - 76, 9, 7, GOLF_GOLD, flaps <= level.gold);
       snprintf(line, sizeof(line), "%u", level.gold);

@@ -53,6 +53,7 @@ constexpr uint16_t BOX_SLOTS = BOX_MAX + LEVEL_MAX_NESTS;
 constexpr uint16_t SPECIAL_SLOTS = LEVEL_MAX_SPECIALS;
 constexpr uint8_t FOX_MAX = LEVEL_MAX_FOXES;
 constexpr uint8_t FROG_MAX = LEVEL_MAX_FROGS;
+constexpr uint8_t MAGE_MAX = LEVEL_MAX_MAGES;
 
 const Level* level = &LEVELS[0];
 
@@ -67,8 +68,8 @@ constexpr uint32_t MOMENTUM_GRACE_MS = 350;
 constexpr uint32_t JUMP_BUFFER_MS = 120;
 constexpr float CROUCH_SPEED = 2.4f;  // walk while crouched
 constexpr float STOMP_BOUNCE = -8.0f;
-// Jump pressed as the bird lands on an enemy: about twice a normal jump.
-constexpr float STOMP_BOOST_VELOCITY = -15.0f;
+// Jump pressed as the bird lands on an enemy: it goes as high as a normal jump
+// taken from one block above the enemy's feet.
 constexpr uint32_t STOMP_BOOST_MS = 250;  // how late the press may come
 // How far below an enemy's head the feet may have been and still stomp it.
 constexpr float STOMP_REACH = 10.0f;
@@ -218,7 +219,31 @@ enum class EggState : uint8_t { None, Emerging, Idle, Hop, Open };
 
 // Red refills hearts, blue is a speed boost, green is an extra life. A coin
 // comes out of a coin brick and behaves like an egg that is never rotten.
-enum class EggKind : uint8_t { Red, Blue, Green, Coin };
+// Gold and Infinity only come out of mystery boxes filled with them.
+// A pocket watch (stops time) is placed in the map or in a mystery box by
+// hand; a box never picks one at random.
+enum class EggKind : uint8_t { Red, Blue, Green, Coin, Gold, Infinity, Watch };
+
+// What a filled mystery box holds: its kind in Level::boxes, less
+// FILLED_BOX_KIND. The order matches MYSTERY in tools/build_levels.py.
+enum class BoxContent : int8_t {
+  Random = -1,
+  Coin,
+  Gold,
+  Infinity,
+  Green,
+  Red,
+  Blue,
+  Rotten,
+  Cardboard,
+  Ball,
+  Watch
+};
+constexpr int16_t FILLED_BOX_KIND = 4;
+// A golden egg inside a box is listed with the level's golden eggs at this row
+// less the box's, far below the map, so nothing draws or touches it there.
+constexpr int16_t HIDDEN_GOLD_ROW = -100;
+constexpr float ITEM_POP = -5.0f;  // a box or ball popping out
 
 struct Egg {
   EggState state;
@@ -247,14 +272,15 @@ struct Rat {
 };
 
 // Glow frogs puff their throats while they sit. The nearer the bird, the less
-// they wait between hops, straight up and down. Now and then they dart a block
-// or two to one side along the ground, and later back again.
+// they wait between hops, straight up and down. Often they make two quick darts
+// of a block each to one side along the ground, and later back again.
 constexpr int16_t FROG_W = 22;  // the sitting art; the other two are bigger
 constexpr int16_t FROG_H = 20;
 constexpr float FROG_HOP_VELOCITY = -8.2f;     // about 44 px high
-constexpr float FROG_DASH_SPEED = 8.0f;  // sideways, half a block a tick
-constexpr int FROG_STROLL_ONE_IN = 100;  // per tick left alone (~3 s)
-constexpr int FROG_SIDE_ONE_IN = 3;      // of its moves with the bird near
+constexpr float FROG_DASH_SPEED = 5.0f;  // sideways, about 3 blocks in 10 ticks
+constexpr uint8_t FROG_DASH_GAP = 5;     // ticks between the two darts
+constexpr int FROG_STROLL_ONE_IN = 40;  // per tick left alone (~1.2 s)
+constexpr int FROG_SIDE_ONE_IN = 2;     // of its moves with the bird near
 constexpr float FROG_NOTICE_DIST = 9 * TILE;   // starts hopping this close
 constexpr float FROG_FRANTIC_DIST = 2 * TILE;  // hops fastest this close
 constexpr uint8_t FROG_LONG_WAIT = 50;         // ticks sat between hops, far
@@ -277,6 +303,57 @@ struct Frog {
   float targetX;  // where this dash is heading
   float dashVx;   // 0 unless darting sideways
   uint8_t cooldown;  // ticks still to sit after a jump
+  uint8_t dashesLeft;  // darts still to start after this one
+  uint8_t dashGap;     // ticks until the next of them
+};
+
+// MagiCcoons stand still and fire red blasts at the bird. Every so often one
+// fades out, stays gone a moment and fades back in somewhere close by. It
+// cannot be touched, and cannot hurt, unless it is fully there.
+constexpr int16_t MAGE_W = 20;  // body; the 25 px art overhangs it a little
+constexpr int16_t MAGE_H = 23;
+constexpr int16_t MAGE_ART_W = 25;       // super/mage.rgb565
+constexpr int16_t MAGE_FIRE_ART_W = 36;  // super/mage_fire.rgb565, arm out
+constexpr int16_t MAGE_ART_H = 25;
+constexpr float MAGE_RANGE_X = 11 * TILE;  // notices the bird this close
+constexpr float MAGE_RANGE_Y = 7 * TILE;
+// All in ticks of FRAME_MS.
+constexpr uint16_t MAGE_STAY_TICKS = 7000 / 30;  // between teleports
+constexpr uint16_t MAGE_FADE_TICKS = 450 / 30;   // each way
+constexpr uint16_t MAGE_GONE_TICKS = 1500 / 30;
+constexpr uint8_t MAGE_SHOT_TICKS = 2000 / 30;  // between blasts
+constexpr uint8_t MAGE_FIRST_SHOT_TICKS = 1000 / 30;  // after appearing
+constexpr uint8_t MAGE_FIRE_TICKS = 400 / 30;  // the firing pose is held
+constexpr int16_t MAGE_JUMP_COLS = 6;  // farthest a teleport goes, in tiles
+constexpr int16_t MAGE_JUMP_ROWS = 3;
+
+enum class MageState : uint8_t { Here, FadeOut, Gone, FadeIn };
+
+struct Mage {
+  bool active;
+  float x;  // world x of the left side
+  float y;  // world y of the feet
+  float vy;
+  MageState state;
+  uint16_t timer;    // ticks left in this state
+  uint8_t shotWait;  // ticks until the next blast
+  uint8_t firing;    // ticks the firing pose still shows
+  bool facingRight;
+  uint8_t stun;
+  float knockVx;
+};
+
+constexpr uint8_t MAX_BLASTS = 8;
+constexpr float BLAST_SPEED = 3.5f;
+constexpr int16_t BLAST_HIT = 8;    // square around its middle that hurts
+constexpr uint8_t BLAST_LIFE = 90;  // ticks, about 300 px of flight
+
+struct Blast {
+  float x;  // world position of the middle
+  float y;
+  float vx;
+  float vy;
+  uint8_t life;  // ticks left; 0 = unused
 };
 
 // Timed effects and health for the bird.
@@ -285,7 +362,16 @@ struct Status {
   uint32_t invulnUntil;
   uint32_t speedBoostUntil;
   int lives;
+  uint32_t timeStopUntil;  // the pocket watch
 };
+
+constexpr int16_t WATCH_W = 15;  // super/pocket_watch.rgb565
+constexpr int16_t WATCH_H = 17;
+// While the pocket watch runs, enemies and their blasts hang where they are
+// and cannot hurt (they can still be stomped or hit), and the level timers
+// stand still. What the bird does carries on.
+bool gTimeStopped = false;
+uint32_t gAnimMs = 0;  // millis(), held while time is stopped
 
 constexpr int16_t EGG_SIZE = 16;
 constexpr float EGG_EMERGE_SPEED = 2.0f;
@@ -298,6 +384,7 @@ constexpr float BOOST_SPEED_FACTOR = 1.3f;
 constexpr float RAT_SPEED = 1.5f;
 constexpr int PLAYER_MAX_HP = 3;
 constexpr int START_LIVES = 10;
+constexpr uint16_t COINS_PER_LIFE = 100;
 constexpr uint32_t INVULN_MS = 1500;
 constexpr float HURT_KNOCKBACK = 3.5f;
 constexpr float HURT_POP = -5.0f;
@@ -339,10 +426,13 @@ struct Fox {
   bool facingRight;
   uint8_t stun;
   float knockVx;
+  float leapFrom;  // feet height it leapt from
 };
 
 Fox foxes[FOX_MAX];
 Frog frogs[FROG_MAX];
+Mage mages[MAGE_MAX];
+Blast blasts[MAX_BLASTS];
 
 constexpr uint8_t STUN_TICKS = 70;  // about 2 s
 constexpr float STUN_KNOCK_SPEED = 4.5f;
@@ -689,6 +779,43 @@ void updateParticles() {
   }
 }
 
+BoxContent contentOf(const Box& b) {
+  const int16_t i = &b - boxes;
+  if (i >= level->boxCount || level->boxes[i][2] < FILLED_BOX_KIND) {
+    return BoxContent::Random;
+  }
+  return static_cast<BoxContent>(level->boxes[i][2] - FILLED_BOX_KIND);
+}
+
+// The place in level->golds of the egg inside box b, or 0xFF.
+uint8_t hiddenGoldIn(const Box& b) {
+  const int16_t* spawn = level->boxes[&b - boxes];
+  for (uint8_t i = 0; i < level->goldCount; ++i) {
+    if (level->golds[i][0] == spawn[0] / TILE &&
+        level->golds[i][1] == HIDDEN_GOLD_ROW - spawn[1] / TILE) {
+      return i;
+    }
+  }
+  return 0xFF;
+}
+
+// A cardboard box or tennis ball jumps out of the top of box b.
+void popItem(const Box& b, ItemKind kind) {
+  const int16_t size = kind == ItemKind::Ball ? BALL_SIZE : CARDBOARD_SIZE;
+  for (auto& it : items) {
+    if (it.state != ItemState::None) continue;
+    it = {ItemState::Free,
+          kind,
+          b.x + (b.w - size) / 2.0f,
+          static_cast<float>(b.y),
+          0,
+          ITEM_POP,
+          false,
+          true};
+    break;
+  }
+}
+
 // The bird bumped a box from below.
 void hitBox(Box& b) {
   if (b.kind == BoxKind::Nest) return;
@@ -709,6 +836,13 @@ void hitBox(Box& b) {
                          0, static_cast<float>(b.y), true, 0};
     return;
   }
+  const BoxContent content =
+      b.kind == BoxKind::Mystery ? contentOf(b) : BoxContent::Random;
+  if (content == BoxContent::Cardboard || content == BoxContent::Ball) {
+    popItem(b, content == BoxContent::Ball ? ItemKind::Ball
+                                           : ItemKind::Cardboard);
+    return;
+  }
   Egg& e = eggs[b.slot];
   e.restY = static_cast<float>(b.y);
   e.x = b.x + (b.w - EGG_SIZE) / 2.0f;
@@ -718,6 +852,17 @@ void hitBox(Box& b) {
   if (b.kind == BoxKind::Coin) {
     e.rotten = false;
     e.kind = EggKind::Coin;
+  } else if (content != BoxContent::Random) {
+    e.rotten = content == BoxContent::Rotten;
+    e.kind = content == BoxContent::Coin       ? EggKind::Coin
+             : content == BoxContent::Gold     ? EggKind::Gold
+             : content == BoxContent::Infinity ? EggKind::Infinity
+             : content == BoxContent::Green    ? EggKind::Green
+             : content == BoxContent::Blue     ? EggKind::Blue
+             : content == BoxContent::Watch    ? EggKind::Watch
+                                               : EggKind::Red;
+    // A golden egg remembers which of the level's it is.
+    if (content == BoxContent::Gold) e.timer = hiddenGoldIn(b);
   } else {
     e.rotten = random(ROTTEN_ONE_IN) == 0;
     const long roll = random(5);  // red 40%, blue 40%, green 20%
@@ -1127,6 +1272,24 @@ void drawItem(TFT_eSPI& d, const Item& it, int16_t x, int16_t bottom) {
   drawScaled(d, x + s / 2 - 8, bottom - s / 2 - 8, 16, 16, art, false, 16, 1);
 }
 
+// A sprite dissolving: of every 16 pixels only `level` are drawn, in a fixed
+// pattern. (x, y) is its top left: x on screen, y in the world.
+void drawDissolved(TFT_eSPI& d, int16_t x, int16_t y, int16_t w, int16_t h,
+                   const uint16_t* pixels, bool flip, uint8_t level) {
+  constexpr uint8_t ORDER[4][4] = {
+      {0, 8, 2, 10}, {12, 4, 14, 6}, {3, 11, 1, 9}, {15, 7, 13, 5}};
+  y -= gCameraY;
+  if (pixels == nullptr || y + h <= gClipTop || y >= gClipBottom) return;
+  for (int16_t dy = 0; dy < h; ++dy) {
+    for (int16_t dx = 0; dx < w; ++dx) {
+      if (ORDER[dy % 4][dx % 4] >= level) continue;
+      const uint16_t color =
+          pgm_read_word(&pixels[dy * w + (flip ? w - 1 - dx : dx)]);
+      if (color != SFB_TRANSPARENT) d.drawPixel(x + dx, y + dy, color);
+    }
+  }
+}
+
 // Little stars over a stunned enemy; `top` is the world y of its head.
 void drawStun(TFT_eSPI& d, int16_t centerX, int16_t top) {
   const int16_t y = top - gCameraY - 3;
@@ -1187,6 +1350,9 @@ void darkenTile(const uint16_t* art, uint16_t* out) {
   }
 }
 
+void drawGlowingEgg(TFT_eSPI& d, int16_t x, int16_t top, const uint16_t* art,
+                    uint16_t glow);
+
 void drawBoxesAndEggs(TFT_eSPI& d, int16_t cameraX) {
   const int16_t screenW = d.width();
   // Eggs first: one pushing out of a box is covered by the box art.
@@ -1194,12 +1360,27 @@ void drawBoxesAndEggs(TFT_eSPI& d, int16_t cameraX) {
     if (e.state == EggState::None) continue;
     const int16_t ex = static_cast<int16_t>(e.x) - cameraX;
     if (ex + EGG_SIZE < 0 || ex > screenW) continue;
-    const uint16_t* art = e.kind == EggKind::Blue    ? sfbBlueEgg
+    if (e.state == EggState::Idle &&
+        (e.kind == EggKind::Gold || e.kind == EggKind::Infinity)) {
+      const bool gold = e.kind == EggKind::Gold;
+      drawGlowingEgg(d, ex, static_cast<int16_t>(e.y) - EGG_SIZE,
+                     gold ? sfbGoldEgg : sfbInfinityEgg,
+                     gold ? 0xFFE0 : TFT_WHITE);
+      continue;
+    }
+    const uint16_t* art = e.kind == EggKind::Gold       ? sfbGoldEgg
+                          : e.kind == EggKind::Infinity ? sfbInfinityEgg
+                          : e.kind == EggKind::Blue     ? sfbBlueEgg
                           : e.kind == EggKind::Green ? sfbGreenEgg
                           : e.kind == EggKind::Coin  ? sfbCoin
                                                      : sfbEgg;
     if (e.state == EggState::Hop) art = sfbEggCracking;
     if (e.state == EggState::Open) art = sfbEggOpen;
+    if (e.kind == EggKind::Watch && e.state != EggState::Open) {
+      drawScaled(d, ex, static_cast<int16_t>(e.y) - WATCH_H, WATCH_W, WATCH_H,
+                 sfbPocketWatch, false, WATCH_H, 1);
+      continue;
+    }
     drawScaled(d, ex, static_cast<int16_t>(e.y) - EGG_SIZE, 16, 16, art, false,
                EGG_SIZE, 1);
   }
@@ -1317,6 +1498,9 @@ struct Hud {
   uint32_t levelMs;  // time on this level
   uint32_t totalMs;  // time since the first level
   bool dropReady;    // letting go of crouch now sets the carried item down
+  uint8_t goldSlots;  // golden eggs in this level
+  uint8_t goldMask;   // bit i set: the i-th from the left has been collected
+  uint32_t timeLeftMs;  // of the pocket watch
 };
 
 // m:ss.t, e.g. 1:05.3
@@ -1335,6 +1519,46 @@ float targetSink(const Player& p, int16_t screenH) {
   return (landing >= 0 && box < 1e8f && fabsf(box - landing) < 0.5f)
              ? 0.0f
              : static_cast<float>(BIRD_SINK);
+}
+
+// A MagiCcoon whose body starts at screen x `mx`.
+void drawMage(TFT_eSPI& d, const Mage& m, int16_t mx) {
+  if (!m.active || m.state == MageState::Gone) return;
+  const bool fire = m.firing > 0;
+  const uint16_t* art = fire ? sfbMageFire : sfbMage;
+  const int16_t w = fire ? MAGE_FIRE_ART_W : MAGE_ART_W;
+  // The art faces left, and the firing arm sticks out in front.
+  int16_t left = mx - (MAGE_ART_W - MAGE_W) / 2;
+  if (!m.facingRight) left -= w - MAGE_ART_W;
+  const int16_t top = static_cast<int16_t>(m.y) - MAGE_ART_H;
+  if (m.state == MageState::Here) {
+    drawScaled(d, left, top, w, MAGE_ART_H, art, m.facingRight, MAGE_ART_H, 1);
+  } else {
+    const int done = MAGE_FADE_TICKS - m.timer;
+    const int shown =
+        m.state == MageState::FadeIn ? done : MAGE_FADE_TICKS - done;
+    drawDissolved(d, left, top, w, MAGE_ART_H, art, m.facingRight,
+                  shown * 16 / MAGE_FADE_TICKS);
+  }
+  if (m.stun > 0) {
+    drawStun(d, mx + MAGE_W / 2, static_cast<int16_t>(m.y) - MAGE_H);
+  }
+}
+
+void drawBlast(TFT_eSPI& d, const Blast& b, int16_t cameraX) {
+  if (b.life == 0 || sfbMageBlast == nullptr) return;
+  // The 13 x 10 art, centered in a tile so it can be turned the way it flies.
+  uint16_t tile[16 * 16];
+  uint16_t turned[16 * 16];
+  for (auto& pixel : tile) pixel = SFB_TRANSPARENT;
+  for (int y = 0; y < 10; ++y) {
+    for (int x = 0; x < 13; ++x) {
+      tile[(y + 3) * 16 + x + 1] = pgm_read_word(&sfbMageBlast[y * 13 + x]);
+    }
+  }
+  turnTile(tile, atan2f(b.vy, b.vx) - PI, turned);  // the art flies left
+  drawScaled(d, static_cast<int16_t>(b.x) - 8 - cameraX,
+             static_cast<int16_t>(b.y) - 8, 16, 16, turned, false, 16, 1);
 }
 
 void drawFrame(TFT_eSPI& d, const Player& p, const Gorilla* gorillas,
@@ -1410,7 +1634,7 @@ void drawFrame(TFT_eSPI& d, const Player& p, const Gorilla* gorillas,
       w = 24;
       h = 25;
       left = fx - 1;
-    } else if ((millis() / FROG_PUFF_MS + i) % 2 != 0) {
+    } else if ((gAnimMs / FROG_PUFF_MS + i) % 2 != 0) {
       art = sfbFrogPuffed;
       w = 25;
       if (!f.facingRight) left = fx + FROG_W - w;  // the throat swells forward
@@ -1421,6 +1645,13 @@ void drawFrame(TFT_eSPI& d, const Player& p, const Gorilla* gorillas,
       drawStun(d, fx + FROG_W / 2, static_cast<int16_t>(f.y) - FROG_H);
     }
   }
+
+  for (const auto& m : mages) {
+    const int16_t mx = static_cast<int16_t>(m.x) - cameraX;
+    if (mx + MAGE_FIRE_ART_W < 0 || mx - MAGE_FIRE_ART_W > d.width()) continue;
+    drawMage(d, m, mx);
+  }
+  for (const auto& b : blasts) drawBlast(d, b, cameraX);
 
   for (const auto& c : corpses) {
     if (!c.active) continue;
@@ -1500,29 +1731,30 @@ void drawFrame(TFT_eSPI& d, const Player& p, const Gorilla* gorillas,
     drawHeart(d, d.width() - 14 * (PLAYER_MAX_HP - i) - 2, 4,
               i < hud.hp ? TFT_RED : 0x4208);
   }
-  // Golden eggs collected, under the hearts.
-  if (level->goldCount > 0) {
-    char eggText[12];
-    snprintf(eggText, sizeof(eggText), "%d/%d", goldCount, level->goldCount);
-    d.setTextFont(1);
-    d.setTextSize(1);
-    d.setTextDatum(TR_DATUM);
-    d.setTextColor(TFT_WHITE, TFT_BLACK);
-    d.drawString(eggText, d.width() - 4, 22);
-    // drawScaled takes world y, so add the camera offset back.
-    drawScaled(d, d.width() - 22 - d.textWidth(eggText), 18 + gCameraY, 16, 16,
-               sfbGoldEgg, false, EGG_SIZE, 1);
+  // The level's golden eggs, under the hearts: dark until each is collected.
+  // They are in the order they lie in the level, left to right.
+  if (hud.goldSlots > 0 && sfbGoldEgg != nullptr) {
+    uint16_t dark[EGG_SIZE * EGG_SIZE];
+    darkenTile(sfbGoldEgg, dark);
+    for (uint8_t i = 0; i < hud.goldSlots; ++i) {
+      // drawScaled takes world y, so add the camera offset back.
+      drawScaled(d, d.width() - 2 - 15 * (hud.goldSlots - i), 18 + gCameraY, 16,
+                 16, (hud.goldMask >> i) & 1 ? sfbGoldEgg : dark, false,
+                 EGG_SIZE, 1);
+    }
   }
-  // Infinity eggs: only how many have been found.
+  // Infinity eggs, left of the golden ones: only how many have been found.
   if (infinityCount > 0) {
     char countText[6];
     snprintf(countText, sizeof(countText), "%d", infinityCount);
     d.setTextFont(1);
     d.setTextSize(1);
     d.setTextDatum(TR_DATUM);
-    d.setTextColor(TFT_WHITE, TFT_BLACK);
-    d.drawString(countText, d.width() - 4, 40);
-    drawScaled(d, d.width() - 22 - d.textWidth(countText), 36 + gCameraY, 16, 16,
+    d.setTextColor(TFT_WHITE);
+    const int16_t right =
+        d.width() - 4 - (hud.goldSlots > 0 ? 15 * hud.goldSlots + 2 : 0);
+    d.drawString(countText, right, 22);
+    drawScaled(d, right - 17 - d.textWidth(countText), 18 + gCameraY, 16, 16,
                sfbInfinityEgg, false, EGG_SIZE, 1);
   }
   // Coins collected.
@@ -1532,9 +1764,10 @@ void drawFrame(TFT_eSPI& d, const Player& p, const Gorilla* gorillas,
     d.setTextFont(1);
     d.setTextSize(1);
     d.setTextDatum(TR_DATUM);
-    d.setTextColor(TFT_WHITE, TFT_BLACK);
-    d.drawString(coinText, d.width() - 4, 58);
-    drawScaled(d, d.width() - 22 - d.textWidth(coinText), 54 + gCameraY, 16, 16,
+    d.setTextColor(TFT_WHITE);
+    const int16_t right = d.width() - 14 * PLAYER_MAX_HP - 6;  // by the hearts
+    d.drawString(coinText, right, 6);
+    drawScaled(d, right - 17 - d.textWidth(coinText), 2 + gCameraY, 16, 16,
                sfbCoin, false, 16, 1);
   }
   // Lives left (top left).
@@ -1544,7 +1777,7 @@ void drawFrame(TFT_eSPI& d, const Player& p, const Gorilla* gorillas,
     d.setTextFont(1);
     d.setTextSize(1);
     d.setTextDatum(TL_DATUM);
-    d.setTextColor(TFT_WHITE, TFT_BLACK);
+    d.setTextColor(TFT_WHITE);
     d.drawString(livesText, 4, 4);
   }
   const int16_t barY = 16;
@@ -1552,6 +1785,11 @@ void drawFrame(TFT_eSPI& d, const Player& p, const Gorilla* gorillas,
     d.fillRect(4, barY, 42, 8, TFT_BLACK);
     d.drawRect(4, barY, 42, 8, TFT_WHITE);
     d.fillRect(6, barY + 2, 38 * hud.speedLeftMs / BOOST_MS, 4, TFT_CYAN);
+  }
+  if (hud.timeLeftMs > 0) {  // under the speed bar
+    d.fillRect(4, barY + 10, 42, 8, TFT_BLACK);
+    d.drawRect(4, barY + 10, 42, 8, TFT_WHITE);
+    d.fillRect(6, barY + 12, 38 * hud.timeLeftMs / BOOST_MS, 4, TFT_YELLOW);
   }
 
   // Timers (top center): this level, and the whole run.
@@ -1610,6 +1848,22 @@ bool boxAt(int16_t col, int16_t row, int16_t screenH) {
   return false;
 }
 
+// While floating, enemies have a smaller bird to hit: its lower middle.
+constexpr float GLIDE_HIT_H = 16.0f;
+constexpr float GLIDE_HIT_INSET = 3.0f;  // off each side
+bool gGliding = false;  // floating this tick
+
+float enemyHitTop(const Player& p) {
+  const float height = boxHeight(p);
+  return p.y + BIRD_SINK - (gGliding ? min(height, GLIDE_HIT_H) : height);
+}
+
+float enemyHitInset() { return gGliding ? GLIDE_HIT_INSET : 0.0f; }
+
+bool enemyOverlapX(const Player& p, float x, float w) {
+  return p.x + PLAYER_W - enemyHitInset() > x && p.x + enemyHitInset() < x + w;
+}
+
 float gBirdPrevY = 0;   // the bird's y before this tick's movement
 bool gStomped = false;  // an enemy was stomped this tick
 
@@ -1620,7 +1874,23 @@ bool cameDownOn(const Player& p, float top) {
   return p.y > gBirdPrevY + 0.01f && gBirdPrevY + BIRD_SINK <= top + STOMP_REACH;
 }
 
-void stompBounce(Player& p) {
+float gStompApex = 0;  // how high a boost off the last stomp goes (world y)
+
+// The speed that takes the bird from where it is up to gStompApex.
+float stompBoostVelocity(const Player& p) {
+  // A jump at speed s rises s*s / (2 g) - s / 2 in whole ticks.
+  constexpr float JUMP_HEIGHT =
+      JUMP_VELOCITY * JUMP_VELOCITY / (2 * GRAVITY) + JUMP_VELOCITY / 2;
+  const float rise = max(0.0f, p.y - gStompApex);
+  static_assert(JUMP_HEIGHT > 0, "a jump goes up");
+  return -(GRAVITY / 2 + sqrtf(GRAVITY * GRAVITY / 4 + 2 * GRAVITY * rise));
+}
+
+// Bounce off an enemy whose feet are at `feet`.
+void stompBounce(Player& p, float feet) {
+  constexpr float JUMP_HEIGHT =
+      JUMP_VELOCITY * JUMP_VELOCITY / (2 * GRAVITY) + JUMP_VELOCITY / 2;
+  gStompApex = feet - TILE - JUMP_HEIGHT;
   p.vy = STOMP_BOUNCE;
   p.onGround = false;
   gStomped = true;
@@ -1635,7 +1905,9 @@ void updateGorillas(Gorilla* g, Player& p, int16_t screenH) {
     const float wasY = a.y;
     float nextX = a.x;
     const bool stunned = a.stun > 0;
-    if (stunned) {
+    if (gTimeStopped) {
+      // Frozen where it is.
+    } else if (stunned) {
       --a.stun;
       nextX = constrain(a.x + a.knockVx, 0.0f,
                         static_cast<float>(worldW() - GORILLA_W));
@@ -1660,43 +1932,46 @@ void updateGorillas(Gorilla* g, Player& p, int16_t screenH) {
       return solidTile(col, a.homeRow - 1) ||
              boxAt(col, a.homeRow - 1, screenH);
     };
-    if (support(leftCol) && support(rightCol) &&
+    if (!gTimeStopped && support(leftCol) && support(rightCol) &&
         !solidTile(leftCol, a.homeRow) && !solidTile(rightCol, a.homeRow) &&
         !boxAt(leftCol, a.homeRow, screenH) &&
         !boxAt(rightCol, a.homeRow, screenH)) {
       a.x = nextX;
-    } else if (!a.red && !stunned) {
+    } else if (!gTimeStopped && !a.red && !stunned) {
       a.dir = -a.dir;
     }
 
-    if (!stunned && a.y >= a.groundY && a.vy >= 0 &&
-        random(GORILLA_HOP_ONE_IN) == 0) {
-      a.vy = GORILLA_HOP_VELOCITY;
-    }
-    a.vy += GRAVITY;
-    a.y += a.vy;
-    if (a.y >= a.groundY) {
-      a.y = a.groundY;
-      a.vy = 0;
+    if (!gTimeStopped) {
+      if (!stunned && a.y >= a.groundY && a.vy >= 0 &&
+          random(GORILLA_HOP_ONE_IN) == 0) {
+        a.vy = GORILLA_HOP_VELOCITY;
+      }
+      a.vy += GRAVITY;
+      a.y += a.vy;
+      if (a.y >= a.groundY) {
+        a.y = a.groundY;
+        a.vy = 0;
+      }
     }
 
     // Stomp: landing on a gorilla's head from above kills it and bounces.
     const float feet = p.y + BIRD_SINK;
     const float headTop = a.y - GORILLA_H + GORILLA_SINK;
-    const bool overlapX = p.x + PLAYER_W > a.x && p.x < a.x + GORILLA_W;
+    const bool overlapX = enemyOverlapX(p, a.x, GORILLA_W);
     // A hopping gorilla may have risen into the bird, so its old head counts.
     const float wasHeadTop = wasY - GORILLA_H + GORILLA_SINK;
     if (overlapX && feet >= headTop &&
         cameDownOn(p, max(headTop, wasHeadTop))) {
       a.alive = false;
-      stompBounce(p);
+      stompBounce(p, a.y);
       continue;
     }
 
     // Any other bump pushes the player away from the gorilla.
-    const float playerTop = feet - (p.ducking ? DUCK_H : PLAYER_H);
+    const float playerTop = enemyHitTop(p);
     const float gorillaBottom = a.y + GORILLA_SINK;
-    if (!stunned && overlapX && feet > headTop && playerTop < gorillaBottom) {
+    if (!stunned && !gTimeStopped && overlapX && feet > headTop &&
+        playerTop < gorillaBottom) {
       const bool pushRight =
           p.x + PLAYER_W / 2.0f >= a.x + GORILLA_W / 2.0f;
       const float beforePush = p.x;
@@ -1733,7 +2008,6 @@ void initObjects(int16_t screenH) {
   for (auto& taken : infinityTaken) taken = false;
   infinityCount = 0;
   for (auto& taken : coinTaken) taken = false;
-  coinCount = 0;
   for (auto& taken : greenTaken) taken = false;
   for (uint16_t i = 0; i < SPECIAL_SLOTS; ++i) {
     eggs[i] = {EggState::None, 0, 0, 0, 0, 0, false, EggKind::Red};
@@ -1759,7 +2033,7 @@ void initObjects(int16_t screenH) {
   for (uint16_t i = 0; i < level->looseCount; ++i) {
     const int16_t col = level->loose[i][0];
     const float bottom = spawnY(level->loose[i][1], screenH);
-    const int16_t type = level->loose[i][2];  // red, blue, rotten, rat
+    const int16_t type = level->loose[i][2];  // red, blue, rotten, rat, watch
     const uint16_t slot = specials++;
     if (type == 3) {
       rats[slot] = {true, col * TILE + (TILE - RAT_W) / 2.0f, bottom, 0, false};
@@ -1773,7 +2047,9 @@ void initObjects(int16_t screenH) {
                     bottom,
                     0,
                     type == 2,
-                    type == 1 ? EggKind::Blue : EggKind::Red};
+                    type == 1   ? EggKind::Blue
+                    : type == 4 ? EggKind::Watch
+                                : EggKind::Red};
     }
   }
   // Nests: bottom on the ground, centered over their column.
@@ -1798,6 +2074,17 @@ void initObjects(int16_t screenH) {
                 static_cast<float>(spawnY(level->frogs[i][1], screenH)),
                 0, false, false, 0, 0, 0, frogX, frogX, 0};
   }
+  for (auto& b : blasts) b.life = 0;
+  for (uint8_t i = 0; i < MAGE_MAX; ++i) {
+    mages[i] = {};
+    if (i >= level->mageCount) continue;
+    mages[i].active = true;
+    mages[i].x = level->mages[i][0] * TILE + (TILE - MAGE_W) / 2.0f;
+    mages[i].y = static_cast<float>(spawnY(level->mages[i][1], screenH));
+    mages[i].state = MageState::Here;
+    mages[i].timer = MAGE_STAY_TICKS;
+    mages[i].shotWait = MAGE_FIRST_SHOT_TICKS;
+  }
   for (uint8_t i = 0; i < FOX_MAX; ++i) {
     if (i >= level->foxCount) {
       foxes[i] = {false, 0, 0, 0, 0, FoxState::Idle, 0, false};
@@ -1811,7 +2098,7 @@ void initObjects(int16_t screenH) {
 }
 
 void hurtPlayer(Player& p, Status& st, uint32_t now, float fromX) {
-  if (now < st.invulnUntil) return;
+  if (gTimeStopped || now < st.invulnUntil) return;
   --st.hp;
   st.invulnUntil = now + INVULN_MS;
   const bool pushRight = p.x + PLAYER_W / 2.0f >= fromX;
@@ -1827,13 +2114,13 @@ void hurtPlayer(Player& p, Status& st, uint32_t now, float fromX) {
 bool touchEnemy(Player& p, Status& st, uint32_t now, float x, float y,
                 float w, float h, bool stunned, float rose = 0) {
   const float top = y - h;
-  const float pTop = p.y - boxHeight(p);
+  const float pTop = enemyHitTop(p);
   const float pBottom = p.y + BIRD_SINK;
-  const bool overlapX = p.x + PLAYER_W > x && p.x < x + w;
+  const bool overlapX = enemyOverlapX(p, x, w);
   if (!overlapX || pBottom < top || pTop > y) return false;
   // An enemy that rose into the bird is judged by where its head was.
   if (cameDownOn(p, top + rose)) {
-    stompBounce(p);
+    stompBounce(p, y);
     return true;
   }
   if (!stunned) hurtPlayer(p, st, now, x + w / 2.0f);
@@ -1855,11 +2142,21 @@ void slideKnocked(float& x, float y, float w, float& vx, int16_t screenH) {
 }
 
 // What an egg or coin out of a box does for the player.
-void takeEgg(EggKind kind, Status& st, uint32_t now) {
-  if (kind == EggKind::Coin) {
+void takeEgg(EggKind kind, Status& st, uint32_t now, uint8_t gold) {
+  if (kind == EggKind::Gold) {
+    if (gold < level->goldCount && !goldTaken[gold]) {
+      goldTaken[gold] = true;
+      ++goldCount;
+    }
+  } else if (kind == EggKind::Infinity) {
+    ++infinityCount;
+  } else if (kind == EggKind::Coin) {
     ++coinCount;
   } else if (kind == EggKind::Blue) {
     st.speedBoostUntil = now + BOOST_MS;
+  } else if (kind == EggKind::Watch) {
+    st.timeStopUntil = now + BOOST_MS;  // as long as a blue egg
+    gTimeStopped = true;
   } else if (kind == EggKind::Green) {
     ++st.lives;
   } else {
@@ -1882,40 +2179,50 @@ bool frogBlocked(float x, float y, int16_t screenH) {
   return false;
 }
 
-// Starts a sitting frog darting 1 or 2 blocks sideways, or back home if it is
-// away. It only goes where there is level ground and nothing in the way; false
-// if there is nowhere to go.
-bool frogDash(Frog& f, int16_t screenH) {
-  const auto canReach = [&](float to) {
-    const float ground = surfaceBelow(to, FROG_W, f.y, 4.0f, screenH);
-    if (ground < 0 || ground - f.y >= 4) return false;
-    const float step = to > f.x ? 4.0f : -4.0f;
-    for (float x = f.x; fabsf(to - x) > 4.0f; x += step) {
-      if (frogBlocked(x + step, f.y, screenH)) return false;
-    }
-    return !frogBlocked(to, f.y, screenH);
-  };
-
-  float to = f.homeX;
-  bool found = fabsf(f.x - f.homeX) > 2.0f && canReach(to);
-  if (!found) {
-    const float side = random(2) == 0 ? -1.0f : 1.0f;
-    const int blocks = random(1, 3);
-    // The picked way and distance first, then what else there is.
-    const float tries[] = {side * blocks, -side * blocks, side, -side};
-    for (const float t : tries) {
-      to = f.x + t * TILE;
-      if (canReach(to)) {
-        found = true;
-        break;
-      }
-    }
-    if (found) f.homeX = f.x;
+// True if a frog can dart along the ground to x `to`: level ground there and
+// nothing in the way.
+bool frogCanDash(const Frog& f, float to, int16_t screenH) {
+  const float ground = surfaceBelow(to, FROG_W, f.y, 4.0f, screenH);
+  if (ground < 0 || ground - f.y >= 4) return false;
+  const float step = to > f.x ? 4.0f : -4.0f;
+  for (float x = f.x; fabsf(to - x) > 4.0f; x += step) {
+    if (frogBlocked(x + step, f.y, screenH)) return false;
   }
-  if (!found) return false;
+  return !frogBlocked(to, f.y, screenH);
+}
+
+// Starts one dart of a block (less if home is nearer) toward `side`, -1 or 1.
+// False if it cannot go that way.
+bool frogDart(Frog& f, float side, int16_t screenH) {
+  float to = f.x + side * TILE;
+  if ((f.homeX - f.x) * side > 0 && fabsf(f.homeX - f.x) < TILE) to = f.homeX;
+  if (!frogCanDash(f, to, screenH)) return false;
   f.targetX = to;
-  f.dashVx = to > f.x ? FROG_DASH_SPEED : -FROG_DASH_SPEED;
-  f.facingRight = to > f.x;
+  f.dashVx = side * FROG_DASH_SPEED;
+  f.facingRight = side > 0;
+  return true;
+}
+
+// Starts a sitting frog on its two darts: back toward home if it is away,
+// otherwise whichever way has more room. False if there is nowhere to go.
+bool frogDash(Frog& f, int16_t screenH) {
+  float side;
+  if (fabsf(f.x - f.homeX) > 2.0f) {
+    side = f.homeX > f.x ? 1.0f : -1.0f;
+  } else {
+    f.homeX = f.x;
+    side = random(2) == 0 ? -1.0f : 1.0f;
+    if (!frogCanDash(f, f.x + side * 2 * TILE, screenH) &&
+        (frogCanDash(f, f.x - side * 2 * TILE, screenH) ||
+         !frogCanDash(f, f.x + side * TILE, screenH))) {
+      side = -side;
+    }
+  }
+  if (!frogDart(f, side, screenH)) {
+    f.homeX = f.x;  // the way back is shut: this is home now
+    return false;
+  }
+  f.dashesLeft = 1;
   return true;
 }
 
@@ -1923,6 +2230,12 @@ void updateFrogs(Player& p, Status& st, uint32_t now, int16_t screenH) {
   const float playerX = p.x + PLAYER_W / 2.0f;
   for (auto& f : frogs) {
     if (!f.active) continue;
+    if (gTimeStopped) {
+      if (touchEnemy(p, st, now, f.x, f.y, FROG_W, FROG_H, true)) {
+        f.active = false;
+      }
+      continue;
+    }
     const float dx = playerX - (f.x + FROG_W / 2.0f);
     const float prevY = f.y;
     if (f.stun > 0) {
@@ -1930,15 +2243,30 @@ void updateFrogs(Player& p, Status& st, uint32_t now, int16_t screenH) {
       slideKnocked(f.x, f.y, FROG_W, f.knockVx, screenH);
       f.homeX = f.x;  // knocked somewhere new
       f.dashVx = 0;
+      f.dashesLeft = 0;
     } else if (f.dashVx != 0) {
       const float left = f.targetX - f.x;
       const bool arrives = fabsf(left) <= FROG_DASH_SPEED;
       const float nextX = f.x + (arrives ? left : f.dashVx);
+      const float side = f.dashVx > 0 ? 1.0f : -1.0f;
       if (frogBlocked(nextX, f.y, screenH)) {
         f.dashVx = 0;
+        f.dashesLeft = 0;
       } else {
         f.x = nextX;
-        if (arrives) f.dashVx = 0;
+        if (arrives) {
+          f.dashVx = 0;
+          f.dashGap = FROG_DASH_GAP;
+          f.facingRight = side > 0;  // the second dart goes the same way
+        }
+      }
+    } else if (f.dashesLeft > 0 && !f.airborne) {
+      if (f.dashGap > 0) {
+        --f.dashGap;
+      } else {
+        --f.dashesLeft;
+        // No room: the second dart is dropped.
+        frogDart(f, f.facingRight ? 1.0f : -1.0f, screenH);
       }
     }
 
@@ -1963,13 +2291,15 @@ void updateFrogs(Player& p, Status& st, uint32_t now, int16_t screenH) {
       f.airborne = true;
       f.wait = 0;
       f.dashVx = 0;
+      f.dashesLeft = 0;
     }
     if (f.y > screenH + FALL_RESET_DEPTH) {
       f.active = false;
       continue;
     }
 
-    const bool sitting = !f.airborne && f.stun == 0 && f.dashVx == 0;
+    const bool sitting = !f.airborne && f.stun == 0 && f.dashVx == 0 &&
+                         f.dashesLeft == 0;
     if (sitting && f.cooldown > 0) {
       --f.cooldown;
       f.facingRight = dx > 0;
@@ -2014,6 +2344,180 @@ void updateFrogs(Player& p, Status& st, uint32_t now, int16_t screenH) {
     }
   }
 }
+
+// Moves a faded-out MagiCcoon to a random place near where it was: on ground,
+// with room for it, and not right on top of the bird. With no such place it
+// stays where it is.
+void teleportMage(Mage& m, const Player& p, int16_t screenH) {
+  const int16_t fromCol = columnAt(m.x + MAGE_W / 2.0f);
+  const int16_t fromRow = static_cast<int16_t>(lroundf((screenH - m.y) / TILE));
+  const float playerX = p.x + PLAYER_W / 2.0f;
+  float toX = m.x;
+  float toY = m.y;
+  int found = 0;
+  for (int16_t dc = -MAGE_JUMP_COLS; dc <= MAGE_JUMP_COLS; ++dc) {
+    if (abs(dc) < 2) continue;  // too close to look like a teleport
+    for (int16_t dr = -MAGE_JUMP_ROWS; dr <= MAGE_JUMP_ROWS; ++dr) {
+      const int16_t col = fromCol + dc;
+      const int16_t row = fromRow + dr;
+      if (row < 1 || row >= MAX_ROWS) continue;
+      if (!solidTile(col, row - 1) && !boxAt(col, row - 1, screenH)) continue;
+      const float x = col * TILE + (TILE - MAGE_W) / 2.0f;
+      const float y = static_cast<float>(spawnY(row, screenH));
+      if (x < 0 || x + MAGE_W > worldW()) continue;
+      if (fabsf(playerX - (x + MAGE_W / 2.0f)) < 3 * TILE &&
+          fabsf(p.y - y) < 2 * TILE) {
+        continue;
+      }
+      bool room = true;  // two tiles high, and as wide as the body
+      for (int16_t c = columnAt(x); c <= columnAt(x + MAGE_W - 0.01f); ++c) {
+        for (int16_t r = row; r <= row + 1; ++r) {
+          if (solidTile(c, r) || boxAt(c, r, screenH)) room = false;
+        }
+      }
+      // Each place found so far is equally likely to be the one kept.
+      if (room && random(++found) == 0) {
+        toX = x;
+        toY = y;
+      }
+    }
+  }
+  m.x = toX;
+  m.y = toY;
+  m.vy = 0;
+}
+
+// A blast from the tip of the wand, aimed at the bird.
+void fireBlast(const Mage& m, const Player& p) {
+  for (auto& b : blasts) {
+    if (b.life > 0) continue;
+    const float x = m.facingRight ? m.x + MAGE_W + 9 : m.x - 9;
+    const float y = m.y - 14;
+    const float dx = p.x + PLAYER_W / 2.0f - x;
+    const float dy = (enemyHitTop(p) + p.y) / 2.0f - y;
+    const float length = sqrtf(dx * dx + dy * dy);
+    if (length < 1.0f) return;
+    b = {x, y, dx / length * BLAST_SPEED, dy / length * BLAST_SPEED,
+         BLAST_LIFE};
+    audioPlayTone(1244, 50);
+    return;
+  }
+}
+
+void updateBlasts(Player& p, Status& st, uint32_t now, int16_t screenH) {
+  if (gTimeStopped) return;
+  constexpr float HALF = BLAST_HIT / 2.0f;
+  for (auto& b : blasts) {
+    if (b.life == 0) continue;
+    --b.life;
+    b.x += b.vx;
+    b.y += b.vy;
+    // Walls, floors and boxes stop it.
+    const int16_t col = columnAt(b.x);
+    const int16_t row = static_cast<int16_t>(floorf((screenH - b.y) / TILE));
+    if (b.x < 0 || b.x > worldW() || solidTile(col, row) ||
+        boxAt(col, row, screenH)) {
+      b.life = 0;
+      continue;
+    }
+    if (enemyOverlapX(p, b.x - HALF, BLAST_HIT) &&
+        b.y + HALF > enemyHitTop(p) && b.y - HALF < p.y + BIRD_SINK) {
+      hurtPlayer(p, st, now, b.x - b.vx * 4);  // pushed the way it flew
+      b.life = 0;
+    }
+  }
+}
+
+void updateMages(Player& p, Status& st, uint32_t now, int16_t screenH) {
+  const float playerX = p.x + PLAYER_W / 2.0f;
+  for (auto& m : mages) {
+    if (!m.active) continue;
+    if (gTimeStopped) {
+      if (m.state == MageState::Here &&
+          touchEnemy(p, st, now, m.x, m.y, MAGE_W, MAGE_H, true)) {
+        m.active = false;
+      }
+      continue;
+    }
+    // Gravity, so it falls if its brick breaks.
+    if (m.state != MageState::Gone) {
+      const float prevY = m.y;
+      m.vy = min(m.vy + GRAVITY, MAX_FALL);
+      m.y += m.vy;
+      const float surface = surfaceBelow(m.x, MAGE_W, prevY, 4.0f, screenH);
+      if (surface >= 0 && m.y >= surface) {
+        m.y = surface;
+        m.vy = 0;
+      }
+      if (m.y > screenH + FALL_RESET_DEPTH) {
+        m.active = false;
+        continue;
+      }
+    }
+
+    if (m.stun > 0) {  // no blasts or teleporting while stunned
+      --m.stun;
+      slideKnocked(m.x, m.y, MAGE_W, m.knockVx, screenH);
+    } else {
+      const float dx = playerX - (m.x + MAGE_W / 2.0f);
+      switch (m.state) {
+        case MageState::Here:
+          // It only acts with the bird around, so it does not wander off
+          // from where the map put it before the bird gets there.
+          if (fabsf(dx) >= MAGE_RANGE_X || fabsf(p.y - m.y) >= MAGE_RANGE_Y) {
+            m.firing = 0;
+            break;
+          }
+          m.facingRight = dx > 0;
+          if (m.firing > 0) --m.firing;
+          if (--m.timer == 0) {
+            m.state = MageState::FadeOut;
+            m.timer = MAGE_FADE_TICKS;
+            m.firing = 0;
+            audioPlayTone(466, 60);
+          } else if (m.shotWait > 0) {
+            --m.shotWait;
+          } else {
+            fireBlast(m, p);
+            m.shotWait = MAGE_SHOT_TICKS;
+            m.firing = MAGE_FIRE_TICKS;
+          }
+          break;
+        case MageState::FadeOut:
+          if (--m.timer == 0) {
+            m.state = MageState::Gone;
+            m.timer = MAGE_GONE_TICKS;
+          }
+          break;
+        case MageState::Gone:
+          if (--m.timer == 0) {
+            teleportMage(m, p, screenH);
+            m.facingRight = playerX > m.x + MAGE_W / 2.0f;
+            m.state = MageState::FadeIn;
+            m.timer = MAGE_FADE_TICKS;
+            audioPlayTone(932, 60);
+          }
+          break;
+        case MageState::FadeIn:
+          if (--m.timer == 0) {
+            m.state = MageState::Here;
+            m.timer = MAGE_STAY_TICKS;
+            m.shotWait = MAGE_FIRST_SHOT_TICKS;
+          }
+          break;
+      }
+    }
+
+    if (m.state == MageState::Here &&
+        touchEnemy(p, st, now, m.x, m.y, MAGE_W, MAGE_H, m.stun > 0)) {
+      m.active = false;
+    }
+  }
+  updateBlasts(p, st, now, screenH);
+}
+
+void knockOff(const uint16_t* art, int16_t w, int16_t h, float x, float y,
+              float fromX);
 
 bool updateObjects(Player& p, Status& st, uint32_t now, int16_t screenH) {
   const float playerX = p.x + PLAYER_W / 2.0f;
@@ -2093,7 +2597,7 @@ bool updateObjects(Player& p, Status& st, uint32_t now, int16_t screenH) {
         break;
       case EggState::Idle:
         if (e.rotten) {
-          if (fabsf(playerX - eggX) < EGG_TRIGGER_DIST &&
+          if (!gTimeStopped && fabsf(playerX - eggX) < EGG_TRIGGER_DIST &&
               fabsf(p.y - e.restY) < 6 * TILE) {
             e.vy = EGG_HOP_VELOCITY;
             e.state = EggState::Hop;
@@ -2103,10 +2607,11 @@ bool updateObjects(Player& p, Status& st, uint32_t now, int16_t screenH) {
                    pBottom > e.y - EGG_SIZE && pTop < e.y) {
           // Grabbed.
           e.state = EggState::None;
-          takeEgg(e.kind, st, now);
+          takeEgg(e.kind, st, now, e.timer);
         }
         break;
       case EggState::Hop:
+        if (gTimeStopped) break;
         e.vy += GRAVITY;
         e.y += e.vy;
         if (e.y >= e.restY && e.vy > 0) {
@@ -2122,6 +2627,12 @@ bool updateObjects(Player& p, Status& st, uint32_t now, int16_t screenH) {
 
   for (auto& r : rats) {
     if (!r.active) continue;
+    if (gTimeStopped) {  // frozen, but still there to stomp
+      if (touchEnemy(p, st, now, r.x, r.y, RAT_W, RAT_H, true)) {
+        r.active = false;
+      }
+      continue;
+    }
     const float prevY = r.y;
     r.vy = min(r.vy + GRAVITY, MAX_FALL);
     r.y += r.vy;
@@ -2163,6 +2674,12 @@ bool updateObjects(Player& p, Status& st, uint32_t now, int16_t screenH) {
 
   for (auto& f : foxes) {
     if (!f.active) continue;
+    if (gTimeStopped) {
+      if (touchEnemy(p, st, now, f.x, f.y, FOX_W, FOX_H, true)) {
+        f.active = false;
+      }
+      continue;
+    }
     const float foxCenter = f.x + FOX_W / 2.0f;
     const float dx = playerX - foxCenter;
     const float dir = dx > 0 ? 1.0f : -1.0f;
@@ -2217,6 +2734,7 @@ bool updateObjects(Player& p, Status& st, uint32_t now, int16_t screenH) {
         f.facingRight = dir > 0;
         if (--f.timer == 0) {
           f.state = FoxState::Leap;
+          f.leapFrom = f.y;
           f.vy = FOX_LEAP_VELOCITY;
           audioPlayTone(700, 30);
         }
@@ -2263,11 +2781,20 @@ bool updateObjects(Player& p, Status& st, uint32_t now, int16_t screenH) {
       f.active = false;
       continue;
     }
-    if (touchEnemy(p, st, now, f.x, f.y, FOX_W, FOX_H, f.stun > 0)) {
+    // A fox that leaps up into a bird standing above it only knocks itself out.
+    const bool leaping =
+        f.state == FoxState::Leap || f.state == FoxState::Pounce;
+    if (leaping && p.onGround && p.y <= f.leapFrom - TILE / 2 &&
+        enemyOverlapX(p, f.x, FOX_W) &&
+        p.y + BIRD_SINK >= f.y - FOX_H && enemyHitTop(p) <= f.y) {
+      f.active = false;
+      knockOff(sfbFox, FOX_W, FOX_H, f.x, f.y, p.x + PLAYER_W / 2.0f);
+    } else if (touchEnemy(p, st, now, f.x, f.y, FOX_W, FOX_H, f.stun > 0)) {
       f.active = false;
     }
   }
   updateFrogs(p, st, now, screenH);
+  updateMages(p, st, now, screenH);
   return atNest;
 }
 
@@ -2312,6 +2839,14 @@ void knockEnemiesOn(const Box& b, Gorilla* gorillas, float fromX) {
     if (!f.active || !standsOn(f.x, FROG_W, f.y)) continue;
     f.active = false;
     knockOff(sfbFrog, FROG_W, FROG_H, f.x, f.y, fromX);
+  }
+  for (auto& m : mages) {
+    if (!m.active || m.state != MageState::Here ||
+        !standsOn(m.x, MAGE_W, m.y)) {
+      continue;
+    }
+    m.active = false;
+    knockOff(sfbMage, MAGE_ART_W, MAGE_ART_H, m.x, m.y, fromX);
   }
 }
 
@@ -2429,7 +2964,7 @@ void itemCollects(const Item& it, Status& st, uint32_t now, int16_t screenH) {
       audioPlayTone(520, 30);
     } else {
       e.state = EggState::None;
-      takeEgg(e.kind, st, now);
+      takeEgg(e.kind, st, now, e.timer);
     }
   }
 }
@@ -2495,6 +3030,23 @@ bool itemHitsEnemy(const Item& it, Gorilla* gorillas) {
       f.vy = 0;
       f.wait = 0;
       f.dashVx = 0;
+      f.dashesLeft = 0;
+      audioPlayTone(250, 60);
+    }
+    return true;
+  }
+  for (auto& m : mages) {
+    if (!m.active || m.state != MageState::Here ||
+        !hits(m.x, m.y, MAGE_W, MAGE_H)) {
+      continue;
+    }
+    if (ball) {
+      m.active = false;
+      knockOff(sfbMage, MAGE_ART_W, MAGE_ART_H, m.x, m.y, fromX);
+    } else {
+      m.stun = STUN_TICKS;
+      m.knockVx = knock;
+      m.firing = 0;
       audioPlayTone(250, 60);
     }
     return true;
@@ -2759,13 +3311,13 @@ struct AreaState {
   Item items[ITEM_SLOTS];
   Fox foxes[FOX_MAX];
   Frog frogs[FROG_MAX];
+  Mage mages[MAGE_MAX];
   Gorilla gorillas[MAX_GORILLAS];
   bool goldTaken[LEVEL_MAX_GOLDS];
   uint8_t goldCount;
   bool infinityTaken[LEVEL_MAX_INFINITIES];
   uint8_t infinityCount;
   bool coinTaken[LEVEL_MAX_COINS];
-  uint16_t coinCount;
   bool greenTaken[LEVEL_MAX_GREENS];
 };
 
@@ -2789,6 +3341,7 @@ void saveArea(const Gorilla* gorillas) {
   memcpy(mainArea->items, items, sizeof(items));
   memcpy(mainArea->foxes, foxes, sizeof(foxes));
   memcpy(mainArea->frogs, frogs, sizeof(frogs));
+  memcpy(mainArea->mages, mages, sizeof(mages));
   memcpy(mainArea->gorillas, gorillas, sizeof(mainArea->gorillas));
   memcpy(mainArea->goldTaken, goldTaken, sizeof(goldTaken));
   mainArea->goldCount = goldCount;
@@ -2796,7 +3349,6 @@ void saveArea(const Gorilla* gorillas) {
   memcpy(mainArea->infinityTaken, infinityTaken, sizeof(infinityTaken));
   mainArea->infinityCount = infinityCount;
   memcpy(mainArea->coinTaken, coinTaken, sizeof(coinTaken));
-  mainArea->coinCount = coinCount;
   memcpy(mainArea->greenTaken, greenTaken, sizeof(greenTaken));
 }
 
@@ -2808,13 +3360,14 @@ void restoreArea(Gorilla* gorillas) {
   memcpy(items, mainArea->items, sizeof(items));
   memcpy(foxes, mainArea->foxes, sizeof(foxes));
   memcpy(frogs, mainArea->frogs, sizeof(frogs));
+  memcpy(mages, mainArea->mages, sizeof(mages));
+  for (auto& b : blasts) b.life = 0;
   memcpy(gorillas, mainArea->gorillas, sizeof(mainArea->gorillas));
   memcpy(goldTaken, mainArea->goldTaken, sizeof(goldTaken));
   goldCount = mainArea->goldCount;
   memcpy(infinityTaken, mainArea->infinityTaken, sizeof(infinityTaken));
   infinityCount = mainArea->infinityCount;
   memcpy(coinTaken, mainArea->coinTaken, sizeof(coinTaken));
-  coinCount = mainArea->coinCount;
   memcpy(greenTaken, mainArea->greenTaken, sizeof(greenTaken));
   clearParticles();
   for (auto& c : corpses) c.active = false;
@@ -3016,6 +3569,7 @@ void runSuperFlashyBirds(TFT_eSPI& display) {
   uint8_t levelIndex = 0;
   initGorillas(gorillas, worldH);
   initObjects(worldH);
+  coinCount = 0;  // from here on they carry over, through levels and deaths
   Status status = {PLAYER_MAX_HP, 0, 0, START_LIVES};
   float visualSink = BIRD_SINK;
 
@@ -3068,8 +3622,12 @@ void runSuperFlashyBirds(TFT_eSPI& display) {
     // does not count).
     const uint32_t dt = min<uint32_t>(now - lastTick, 100);
     lastTick = now;
-    levelMs += dt;
-    totalMs += dt;
+    gTimeStopped = now < status.timeStopUntil;
+    if (!gTimeStopped) {
+      levelMs += dt;
+      totalMs += dt;
+      gAnimMs = now;
+    }
 
     const Button event = pendingDirection;
     pendingDirection = Button::None;
@@ -3123,7 +3681,7 @@ void runSuperFlashyBirds(TFT_eSPI& display) {
         crouchWanted = false;
         p.running = false;
       } else if (climbing < 0 && now < stompBoostUntil) {
-        p.vy = STOMP_BOOST_VELOCITY;
+        p.vy = stompBoostVelocity(p);
         p.onGround = false;
         stompBoostUntil = 0;
         stompBoosting = true;
@@ -3306,6 +3864,7 @@ void runSuperFlashyBirds(TFT_eSPI& display) {
     }
     updateItems(p, gorillas, status, now, worldH);
     gStomped = false;
+    gGliding = gliding;
     updateGorillas(gorillas, p, worldH);
     updateParticles();
     updateCorpses(worldH);
@@ -3313,7 +3872,7 @@ void runSuperFlashyBirds(TFT_eSPI& display) {
     updateBeans(p, worldH, skyY);
     if (gStomped) {
       if (now < jumpBufferUntil) {  // pressed just before landing
-        p.vy = STOMP_BOOST_VELOCITY;
+        p.vy = stompBoostVelocity(p);
         stompBoosting = true;
         stompBoostUntil = 0;
         jumpBufferUntil = 0;
@@ -3323,6 +3882,11 @@ void runSuperFlashyBirds(TFT_eSPI& display) {
         stompBoosting = false;
         stompBoostUntil = now + STOMP_BOOST_MS;
       }
+    }
+    while (coinCount >= COINS_PER_LIFE) {
+      coinCount -= COINS_PER_LIFE;
+      ++status.lives;
+      audioPlayTone(1760, 150);
     }
     // Being bitten or bumped knocks the bird off a vine.
     if (climbing >= 0 && (p.vx != 0 || p.vy != 0)) climbing = -1;
@@ -3403,6 +3967,15 @@ void runSuperFlashyBirds(TFT_eSPI& display) {
     // Ease the sink so the bird glides on and off boxes instead of popping.
     const float sinkTarget = targetSink(p, worldH);
     visualSink += constrain(sinkTarget - visualSink, -3.0f, 3.0f);
+    // Which of the level's golden eggs are collected, even from a sublevel.
+    const Level& mainMap = LEVELS[levelIndex];
+    const bool* mainGolds =
+        inSublevel && mainArea != nullptr ? mainArea->goldTaken : goldTaken;
+    const uint8_t goldSlots = min<uint8_t>(mainMap.goldCount, 8);
+    uint8_t goldMask = 0;
+    for (uint8_t i = 0; i < goldSlots; ++i) {
+      if (mainGolds[i]) goldMask |= 1 << i;
+    }
     const Hud hud = {
         exitHeld,
         now < status.speedBoostUntil ? status.speedBoostUntil - now : 0,
@@ -3410,7 +3983,8 @@ void runSuperFlashyBirds(TFT_eSPI& display) {
         now < status.invulnUntil && (now / 100) % 2 == 0, gliding,
         climbing >= 0, visualSink,
         levelMs, totalMs,
-        crouchHoldStart != 0 && dropCued};
+        crouchHoldStart != 0 && dropCued, goldSlots, goldMask,
+        now < status.timeStopUntil ? status.timeStopUntil - now : 0};
 
     // Camera follows the player, clamped to the world. A world shorter than
     // the screen sits at the bottom of it.
@@ -3483,6 +4057,7 @@ void runSuperFlashyBirds(TFT_eSPI& display) {
       if (gameOver) {
         status.hp = PLAYER_MAX_HP;
         status.lives = START_LIVES;
+        coinCount = 0;
       }
       level = &LEVELS[levelIndex];
       worldH = level->rows * TILE;
@@ -3496,6 +4071,7 @@ void runSuperFlashyBirds(TFT_eSPI& display) {
       initObjects(worldH);
       status.invulnUntil = 0;
       status.speedBoostUntil = 0;
+      status.timeStopUntil = 0;
       visualSink = BIRD_SINK;
       jumpBufferUntil = 0;
       lastFrame = millis();

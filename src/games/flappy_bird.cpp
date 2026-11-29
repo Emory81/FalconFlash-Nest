@@ -138,7 +138,7 @@ void drawBackButtonInBand(TFT_eSPI& display, int16_t bandTop) {
   display.setTextSize(1);
   display.setTextColor(TFT_WHITE, TFT_BLACK);
   display.setTextDatum(MC_DATUM);
-  display.drawString("BTN4 Back", BACK_BUTTON_X + BACK_BUTTON_W / 2,
+  display.drawString("BTN3 Back", BACK_BUTTON_X + BACK_BUTTON_W / 2,
                      y + BACK_BUTTON_H / 2);
 }
 

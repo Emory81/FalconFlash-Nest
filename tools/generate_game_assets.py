@@ -251,6 +251,34 @@ FROG_SPRITES = [
 ]
 
 
+# MagiCcoon, the magic raccoon, and its blast, also at their own sizes.
+MAGE_SPRITES = [
+    ("super/mage.rgb565", SUPER_ART / "MagiCcoon.png", (25, 25)),
+    ("super/mage_fire.rgb565", SUPER_ART / "MagiCcoonFire.png", (36, 25)),
+    ("super/mage_blast.rgb565", SUPER_ART / "RedMagicBlast.png", (13, 10)),
+    # The pocket watch powerup.
+    ("super/pocket_watch.rgb565", SUPER_ART / "PocketWatch.png", (15, 17)),
+]
+
+
+# The logo on the boot screen. It is drawn at its final size.
+BOOT_LOGO = ROOT / "assets" / "falcon_logo_small.png"
+
+
+def boot_logo() -> tuple[int, int, bytes]:
+    """The PNG's color is tinted, so the mark is rebuilt as white using alpha
+    as coverage: solid parts snap to white, softer edges stay neutral gray on
+    the black splash."""
+    image = Image.open(BOOT_LOGO).convert("RGBA")
+    pixels = bytearray()
+    for y in range(image.height):
+        for x in range(image.width):
+            alpha = image.getpixel((x, y))[3]
+            level = 255 if alpha >= 200 else alpha * 255 // 200
+            pixels.extend(struct.pack("<H", rgb565(level, level, level)))
+    return image.width, image.height, bytes(pixels)
+
+
 def sky_rle() -> tuple[int, int, bytes]:
     """RGB332 sky, run-length encoded the way the game unpacks it."""
     image = Image.open(SUPER_ART / "Sky.png").convert("RGB")
@@ -362,7 +390,7 @@ def main() -> None:
         total += len(data)
         print(f"{relative}: {width}x{height}, {len(data)} bytes")
 
-    for relative, source, size in FROG_SPRITES:
+    for relative, source, size in FROG_SPRITES + MAGE_SPRITES:
         width, height, data = convert_rgb565(source)
         if (width, height) != size:
             raise ValueError(f"{source.name} must be {size[0]}x{size[1]}")
@@ -376,6 +404,17 @@ def main() -> None:
         written.add(relative)
         total += len(data)
         print(f"{relative}: {width}x{height}, {len(data)} bytes")
+
+    width, height, data = boot_logo()
+    output = OUT / "boot" / "falcon_logo.rgb565"
+    output.parent.mkdir(parents=True, exist_ok=True)
+    output.write_bytes(data)
+    digest = hashlib.sha256(data).hexdigest()
+    manifest.append(f"boot/falcon_logo.rgb565|{width}|{height}|rgb565|"
+                    f"{len(data)}|{digest}")
+    written.add("boot/falcon_logo.rgb565")
+    total += len(data)
+    print(f"boot/falcon_logo.rgb565: {width}x{height}, {len(data)} bytes")
 
     # Keep assets this script does not generate, such as the desk logo.
     if (OUT / "manifest.txt").exists():

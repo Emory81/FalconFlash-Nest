@@ -131,6 +131,9 @@ struct Gorilla {
   int16_t homeRow;  // the row it stands in; it stays on ground of this level
   uint8_t stun;     // ticks left stunned by a thrown box
   float knockVx;    // slide from that hit
+  uint8_t carrier;  // 1 + the gorilla it stands on; 0 = none
+  float rideDx;     // where it sits on that one's head
+  bool falling;     // knocked or dropped off a stack
 };
 
 // Feet y of something standing in map row `row` (on the ground below it).
@@ -588,6 +591,7 @@ struct Item {
   bool thrown;  // hurts enemies until it comes to rest
   bool armed;   // false until the bird stops touching an item it handled
   float angle;  // how far a ball has turned, in radians (clockwise)
+  bool knocked;  // hit out of a stack: slides through direction blocks
 };
 
 // The extra slots are for items carried in from another area.
@@ -598,6 +602,7 @@ constexpr int16_t CARDBOARD_SIZE = 16;
 constexpr int16_t BALL_SIZE = 12;
 constexpr float ITEM_SLIDE_SPEED = 3.5f;  // at least this fast when walked into
 constexpr float ITEM_FRICTION = 0.25f;
+constexpr float STACK_KNOCK_SPEED = 6.0f;  // a box hit out of a stack
 constexpr float ITEM_BOUNCE = 0.3f;  // speed kept after hitting something
 constexpr float THROW_SPEED = 7.0f;
 constexpr float BALL_THROW_SPEED = 11.0f;
@@ -2165,6 +2170,13 @@ void initGorillas(Gorilla* g, int16_t screenH) {
     const float y = static_cast<float>(spawnY(row, screenH));
     g[i] = {x, y, 0, x, static_cast<int8_t>(i % 2 == 0 ? 1 : -1),
             level->gorillas[i][2] != 0, true, y, row};
+    // Drawn on top of another in the map: it starts on that one's head.
+    for (uint8_t j = 0; j < i; ++j) {
+      if (level->gorillas[j][0] == col && level->gorillas[j][1] == row - 1) {
+        g[i].carrier = j + 1;
+        g[i].y = g[i].groundY = g[j].y - GORILLA_H;
+      }
+    }
   }
 }
 
@@ -2310,61 +2322,192 @@ bool gorillaPush(const Gorilla& a, float nextX, int16_t screenH) {
   return true;
 }
 
+// ---- Stacks of gorillas -----------------------------------------------------
+// Gorillas stand on each other like cardboard boxes: the bottom one walks and
+// hops, and the ones above ride it.
+
+// True if a tile or box is anywhere in the w x h area with its bottom at y.
+bool areaFilled(float x, float y, int16_t w, int16_t h, int16_t screenH) {
+  for (int16_t col = columnAt(x); col <= columnAt(x + w - 0.01f); ++col) {
+    for (int16_t row = 0; row < MAX_ROWS; ++row) {
+      if (rowTop(row, screenH) < y - 1.0f && rowBottom(row, screenH) > y - h &&
+          (solidTile(col, row) || boxAt(col, row, screenH))) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+// How many gorillas are piled on gorilla i.
+uint8_t gorillasAbove(const Gorilla* g, uint8_t i, uint8_t depth = 0) {
+  uint8_t most = 0;
+  for (uint8_t j = 0; j < MAX_GORILLAS && depth < MAX_GORILLAS; ++j) {
+    if (j != i && g[j].alive && g[j].carrier == i + 1) {
+      most = max<uint8_t>(most, 1 + gorillasAbove(g, j, depth + 1));
+    }
+  }
+  return most;
+}
+
+bool stackedGorilla(const Gorilla* g, uint8_t i) {
+  return g[i].carrier != 0 || gorillasAbove(g, i) > 0;
+}
+
+void dropGorilla(Gorilla& a) {
+  a.carrier = 0;
+  a.falling = true;
+  a.vy = 0;
+  a.knockVx = 0;
+}
+
+// A thrown box sends gorilla i out of its stack; those on it drop.
+void knockOffStack(Gorilla* g, uint8_t i, float vx) {
+  for (uint8_t j = 0; j < MAX_GORILLAS; ++j) {
+    if (g[j].alive && g[j].carrier == i + 1) dropGorilla(g[j]);
+  }
+  Gorilla& a = g[i];
+  if (a.carrier != 0) {
+    dropGorilla(a);
+    a.vy = -3.0f;
+  }
+  a.stun = STUN_TICKS;
+  a.knockVx = vx;
+}
+
+// One tick through the air, until it lands on a gorilla or on the ground.
+void fallGorilla(Gorilla* g, uint8_t i, int16_t screenH) {
+  Gorilla& a = g[i];
+  a.vy = min(a.vy + GRAVITY, MAX_FALL);
+  if (a.knockVx != 0) {
+    const float x = a.x + a.knockVx;
+    if (x >= 0 && x + GORILLA_W <= worldW() &&
+        !areaFilled(x, a.y, GORILLA_W, GORILLA_H, screenH)) {
+      a.x = x;
+    } else {
+      a.knockVx = 0;
+    }
+  }
+  const float prevY = a.y;
+  a.y += a.vy;
+  if (a.vy < 0) return;
+  for (uint8_t j = 0; j < MAX_GORILLAS; ++j) {
+    const Gorilla& o = g[j];
+    const float head = o.y - GORILLA_H;
+    if (j == i || !o.alive || o.falling || o.knockVx != 0 ||
+        prevY > head + 1.0f || a.y < head ||
+        fabsf(o.x - a.x) > GORILLA_W / 2.0f) {
+      continue;
+    }
+    a.carrier = j + 1;
+    a.rideDx = a.x - o.x;
+    a.y = a.groundY = head;
+    a.vy = 0;
+    a.falling = false;
+    return;
+  }
+  // The highest tile or box under it that it has not already fallen past.
+  const int16_t left = columnAt(a.x);
+  const int16_t right = columnAt(a.x + GORILLA_W - 0.01f);
+  for (int16_t row = MAX_ROWS - 1; row >= 0; --row) {
+    const float top = rowTop(row, screenH);
+    if (top < prevY - 4.0f || top > a.y) continue;
+    if (!solidTile(left, row) && !boxAt(left, row, screenH) &&
+        !solidTile(right, row) && !boxAt(right, row, screenH)) {
+      continue;
+    }
+    a.y = a.groundY = top;
+    a.homeRow = row + 1;
+    a.homeX = a.x;  // it patrols around where it landed
+    a.vy = 0;
+    a.falling = false;
+    return;
+  }
+  if (a.y > screenH + FALL_RESET_DEPTH) a.alive = false;
+}
+
 void updateGorillas(Gorilla* g, Player& p, int16_t screenH) {
   const float playerX = p.x + PLAYER_W / 2.0f;
   for (uint8_t i = 0; i < MAX_GORILLAS; ++i) {
     Gorilla& a = g[i];
     if (!a.alive) continue;
     const float wasY = a.y;
-    float nextX = a.x;
     const bool stunned = a.stun > 0;
-    if (gTimeStopped) {
-      // Frozen where it is.
-    } else if (stunned) {
-      --a.stun;
-      nextX = constrain(a.x + a.knockVx, 0.0f,
-                        static_cast<float>(worldW() - GORILLA_W));
-      slowKnock(a.knockVx);
-    } else if (a.red) {
-      const float dx = playerX - (a.x + GORILLA_W / 2.0f);
-      if (dx > CHASE_SPEED) {
-        nextX += CHASE_SPEED;
-      } else if (dx < -CHASE_SPEED) {
-        nextX -= CHASE_SPEED;
+    if (a.carrier != 0) {
+      const Gorilla& under = g[a.carrier - 1];
+      const float x = under.x + a.rideDx;
+      const float y = under.y - GORILLA_H;
+      if (under.alive && !under.falling && fabsf(x - a.x) <= 8.0f &&
+          fabsf(y - a.y) <= 8.0f) {
+        a.x = x;
+        a.y = a.groundY = y;
+        a.vy = 0;
+        if (stunned && !gTimeStopped) --a.stun;
+      } else if (!gTimeStopped) {
+        dropGorilla(a);  // what it stood on is gone
+      }
+    }
+    if (a.carrier != 0) {
+      // riding: nothing more to do
+    } else if (a.falling) {
+      if (!gTimeStopped) {
+        if (stunned) --a.stun;
+        fallGorilla(g, i, screenH);
+        if (!a.alive) continue;
       }
     } else {
-      nextX += a.dir * PATROL_SPEED;
-      if (nextX > a.homeX + PATROL_RANGE) a.dir = -1;
-      if (nextX < a.homeX - PATROL_RANGE) a.dir = 1;
-    }
-    // Gorillas never step into a pit or up onto a platform: both feet-edges
-    // must stay over ground at their home level.
-    const int16_t leftCol = columnAt(nextX);
-    const int16_t rightCol = columnAt(nextX + GORILLA_W - 0.01f);
-    const auto support = [&](int16_t col) {
-      return solidTile(col, a.homeRow - 1) ||
-             boxAt(col, a.homeRow - 1, screenH);
-    };
-    if (!gTimeStopped && support(leftCol) && support(rightCol) &&
-        !solidTile(leftCol, a.homeRow) && !solidTile(rightCol, a.homeRow) &&
-        !boxAt(leftCol, a.homeRow, screenH) &&
-        !boxAt(rightCol, a.homeRow, screenH) &&
-        gorillaPush(a, nextX, screenH)) {
-      a.x = nextX;
-    } else if (!gTimeStopped && !a.red && !stunned) {
-      a.dir = -a.dir;
-    }
-
-    if (!gTimeStopped) {
-      if (!stunned && a.y >= a.groundY && a.vy >= 0 &&
-          random(GORILLA_HOP_ONE_IN) == 0) {
-        a.vy = GORILLA_HOP_VELOCITY;
+      float nextX = a.x;
+      const uint8_t tall = gorillasAbove(g, i);
+      if (gTimeStopped) {
+        // Frozen where it is.
+      } else if (stunned) {
+        --a.stun;
+        nextX = constrain(a.x + a.knockVx, 0.0f,
+                          static_cast<float>(worldW() - GORILLA_W));
+        slowKnock(a.knockVx);
+      } else if (a.red) {
+        const float dx = playerX - (a.x + GORILLA_W / 2.0f);
+        if (dx > CHASE_SPEED) {
+          nextX += CHASE_SPEED;
+        } else if (dx < -CHASE_SPEED) {
+          nextX -= CHASE_SPEED;
+        }
+      } else {
+        nextX += a.dir * PATROL_SPEED;
+        if (nextX > a.homeX + PATROL_RANGE) a.dir = -1;
+        if (nextX < a.homeX - PATROL_RANGE) a.dir = 1;
       }
-      a.vy += GRAVITY;
-      a.y += a.vy;
-      if (a.y >= a.groundY) {
-        a.y = a.groundY;
-        a.vy = 0;
+      // Gorillas never step into a pit or up onto a platform: both feet-edges
+      // must stay over ground at their home level.
+      const int16_t leftCol = columnAt(nextX);
+      const int16_t rightCol = columnAt(nextX + GORILLA_W - 0.01f);
+      const auto support = [&](int16_t col) {
+        return solidTile(col, a.homeRow - 1) ||
+               boxAt(col, a.homeRow - 1, screenH);
+      };
+      if (!gTimeStopped && support(leftCol) && support(rightCol) &&
+          !solidTile(leftCol, a.homeRow) && !solidTile(rightCol, a.homeRow) &&
+          !boxAt(leftCol, a.homeRow, screenH) &&
+          !boxAt(rightCol, a.homeRow, screenH) &&
+          (tall == 0 || !areaFilled(nextX, a.groundY - GORILLA_H, GORILLA_W,
+                                    tall * GORILLA_H, screenH)) &&
+          gorillaPush(a, nextX, screenH)) {
+        a.x = nextX;
+      } else if (!gTimeStopped && !a.red && !stunned) {
+        a.dir = -a.dir;
+      }
+
+      if (!gTimeStopped) {
+        if (!stunned && a.y >= a.groundY && a.vy >= 0 &&
+            random(GORILLA_HOP_ONE_IN) == 0) {
+          a.vy = GORILLA_HOP_VELOCITY;
+        }
+        a.vy += GRAVITY;
+        a.y += a.vy;
+        if (a.y >= a.groundY) {
+          a.y = a.groundY;
+          a.vy = 0;
+        }
       }
     }
 
@@ -2961,7 +3104,7 @@ void updateMages(Player& p, Status& st, uint32_t now, int16_t screenH) {
 void settleGorillas(Gorilla* gorillas, int16_t screenH) {
   for (uint8_t i = 0; i < MAX_GORILLAS; ++i) {
     Gorilla& g = gorillas[i];
-    if (!g.alive) continue;
+    if (!g.alive || g.carrier != 0 || g.falling) continue;
     const int16_t under = g.homeRow - 1;
     const int16_t left = columnAt(g.x);
     const int16_t right = columnAt(g.x + GORILLA_W - 0.01f);
@@ -3276,8 +3419,8 @@ void knockOff(const uint16_t* art, int16_t w, int16_t h, float x, float y,
               float fromX);
 
 // The middle of the nearest loose key an awake rat can see, or -1. It looks
-// along its own level and one block up (it never climbs down), and over anything
-// one block high but not through taller walls or stacks of boxes.
+// along its own level and one block up or down, and over anything one block high
+// but not through taller walls or stacks of boxes.
 float keySeenByRat(const Rat& r, int16_t screenH) {
   const float eyeX = r.x + RAT_W / 2.0f;
   const int16_t row = static_cast<int16_t>(floorf((screenH - (r.y - 2)) / TILE));
@@ -3287,7 +3430,7 @@ float keySeenByRat(const Rat& r, int16_t screenH) {
     if (!k.active || k.rat != 0) continue;
     const float keyX = k.x + KEY_W / 2.0f;
     const float away = fabsf(keyX - eyeX);
-    if (away >= nearest || k.y < r.y - TILE || k.y > r.y + 4) {
+    if (away >= nearest || k.y < r.y - TILE || k.y > r.y + TILE + 4) {
       continue;
     }
     bool hidden = false;
@@ -3458,12 +3601,24 @@ bool updateObjects(Player& p, Status& st, uint32_t now, int16_t screenH,
         if (nextX >= 0 && nextX + RAT_W <= worldW() &&
             !gorillaInRatsWay(gorillas, r, nextX)) {
           if (!filled(front, row)) {
-            // It will not walk off an edge, not even over a one-block gap:
-            // there must be ground right under its front paws.
-            const float paws = dir > 0 ? nextX + RAT_W - 2 : nextX;
-            const float ground =
-                surfaceBelow(paws, 2, r.y, 0.5f, screenH);
-            if (r.vy != 0 || (ground >= 0 && ground - r.y < 4)) r.x = nextX;
+            // It steps down one block, but not off anything higher, and it
+            // does not cross a one-block gap. Judged under its front paws.
+            const auto under = [&](float x) {
+              return surfaceBelow(x, 2, r.y, 0.5f, screenH);
+            };
+            const auto level = [&](float x) {
+              const float ground = under(x);
+              return ground >= 0 && ground - r.y < 4;
+            };
+            const float paws = dir > 0 ? r.x + RAT_W - 2 : r.x;
+            const float nextPaws = paws + nextX - r.x;
+            bool safe = r.vy != 0 || level(nextPaws);
+            if (!safe) {
+              const float ground = under(nextPaws);
+              safe = ground >= 0 && ground - r.y <= TILE + 1 &&
+                     !(level(paws) && level(nextPaws + dir * TILE));
+            }
+            if (safe) r.x = nextX;
           } else if (r.vy == 0 && !filled(front, row + 1) &&
                      !filled(columnAt(r.x), row + 1) &&
                      !filled(columnAt(r.x + RAT_W - 0.01f), row + 1)) {
@@ -3800,14 +3955,28 @@ bool itemHitsEnemy(const Item& it, Gorilla* gorillas) {
   const bool ball = it.kind == ItemKind::Ball;
   const float knock = it.vx > 0 ? STUN_KNOCK_SPEED : -STUN_KNOCK_SPEED;
   const float fromX = it.x + s / 2.0f - it.vx * 4;  // where it came from
+  // Of stacked gorillas, the one it meets most squarely takes the hit.
+  int struck = -1;
+  float nearest = 1e9f;
   for (uint8_t i = 0; i < MAX_GORILLAS; ++i) {
-    Gorilla& g = gorillas[i];
+    const Gorilla& g = gorillas[i];
     if (!g.alive || !hits(g.x, g.y, GORILLA_W, GORILLA_H)) continue;
+    const float off = fabsf((g.y - GORILLA_H / 2.0f) - (it.y - s / 2.0f));
+    if (off >= nearest) continue;
+    nearest = off;
+    struck = i;
+  }
+  if (struck >= 0) {
+    Gorilla& g = gorillas[struck];
     if (ball) {
       audioPlayTone(330, 40);  // it blocks the ball, which just bounces off
     } else {
-      g.stun = STUN_TICKS;
-      g.knockVx = knock;
+      if (stackedGorilla(gorillas, struck)) {
+        knockOffStack(gorillas, struck, knock);
+      } else {
+        g.stun = STUN_TICKS;
+        g.knockVx = knock;
+      }
       audioPlayTone(250, 60);
     }
     return true;
@@ -3874,11 +4043,92 @@ bool itemHitsEnemy(const Item& it, Gorilla* gorillas) {
   return false;
 }
 
+// Moves an item to the far side of the direction blocks that start in the
+// column at `front`, whichever way they point. False if there are none there or
+// no room beyond them.
+bool pastArrows(Item& it, bool right, float front, int16_t screenH) {
+  const int16_t s = itemSize(it);
+  const auto arrowsIn = [&](int16_t col) {
+    for (int16_t row = 0; row < MAX_ROWS; ++row) {
+      if (solidTile(col, row) && arrowAt(col, row) != ARROW_NONE &&
+          rowTop(row, screenH) < it.y - 1.0f &&
+          rowBottom(row, screenH) > it.y - s) {
+        return true;
+      }
+    }
+    return false;
+  };
+  int16_t col = columnAt(front);
+  if (!arrowsIn(col)) return false;
+  while (arrowsIn(col)) col += right ? 1 : -1;
+  const float x = right ? col * TILE : (col + 1) * TILE - s;
+  if (itemBlocked(x, it.y, s, right ? ARROW_RIGHT : ARROW_LEFT, screenH)) {
+    return false;
+  }
+  it.x = x;
+  return true;
+}
+
+// A cardboard box resting on another, or with one resting on it.
+bool stackedBox(const Item& box) {
+  for (const auto& o : items) {
+    if (&o == &box || o.state != ItemState::Free ||
+        o.kind != ItemKind::Cardboard ||
+        min(o.x, box.x) + CARDBOARD_SIZE - max(o.x, box.x) < 4.0f) {
+      continue;
+    }
+    if (fabsf(o.y - CARDBOARD_SIZE - box.y) < 2.0f ||
+        fabsf(box.y - CARDBOARD_SIZE - o.y) < 2.0f) {
+      return true;
+    }
+  }
+  return false;
+}
+
+// A thrown tennis ball about to meet a stacked box sends it out of the stack.
+bool knockStackedBox(const Item& ball) {
+  const float x = ball.x + ball.vx;
+  const float y = ball.y + ball.vy;
+  Item* struck = nullptr;
+  float nearest = 1e9f;
+  for (auto& o : items) {
+    if (o.state != ItemState::Free || o.kind != ItemKind::Cardboard ||
+        x + BALL_SIZE <= o.x || x >= o.x + CARDBOARD_SIZE ||
+        y <= o.y - CARDBOARD_SIZE || y - BALL_SIZE >= o.y || !stackedBox(o)) {
+      continue;
+    }
+    const float off =
+        fabsf((o.y - CARDBOARD_SIZE / 2.0f) - (y - BALL_SIZE / 2.0f));
+    if (off >= nearest) continue;
+    nearest = off;
+    struck = &o;
+  }
+  if (struck == nullptr) return false;
+  struck->vx = ball.vx > 0 ? STACK_KNOCK_SPEED : -STACK_KNOCK_SPEED;
+  struck->knocked = true;
+  struck->thrown = false;
+  audioPlayTone(250, 60);
+  return true;
+}
+
+// A bird standing up against direction blocks throws through them.
+void throwThroughArrows(Item& it, const Player& p, int16_t screenH) {
+  // The column just past the bird's front.
+  pastArrows(it, p.facingRight,
+             p.facingRight ? p.x + PLAYER_W + 2.0f : p.x - 2.0f, screenH);
+}
+
 void updateItems(const Player& p, Gorilla* gorillas, Status& st, uint32_t now,
                  int16_t screenH) {
   for (auto& it : items) {
     if (it.state != ItemState::Free) continue;
     const int16_t s = itemSize(it);
+
+    if (it.thrown && it.kind == ItemKind::Ball && fabsf(it.vx) > 0.5f &&
+        knockStackedBox(it)) {
+      it.thrown = false;
+      it.vx = -it.vx * ITEM_BOUNCE;
+    }
 
     // Sideways.
     if (it.vx != 0) {
@@ -3887,7 +4137,12 @@ void updateItems(const Player& p, Gorilla* gorillas, Status& st, uint32_t now,
       const Item* other = cardboardAt(it.x + it.vx, it.y, s, &it);
       if (itemBlocked(it.x + it.vx, it.y, s, way, screenH) ||
           (other != nullptr && other != cardboardAt(it.x, it.y, s, &it))) {
-        it.vx = -it.vx * ITEM_BOUNCE;
+        const bool right = it.vx > 0;
+        if (!it.knocked ||
+            !pastArrows(it, right,
+                        right ? it.x + s + it.vx : it.x + it.vx, screenH)) {
+          it.vx = -it.vx * ITEM_BOUNCE;
+        }
       } else {
         it.x += it.vx;
         if (it.kind == ItemKind::Ball) {
@@ -3913,7 +4168,7 @@ void updateItems(const Player& p, Gorilla* gorillas, Status& st, uint32_t now,
       it.vy = 0;
       it.vx = it.vx > 0 ? max(0.0f, it.vx - ITEM_FRICTION)
                         : min(0.0f, it.vx + ITEM_FRICTION);
-      if (it.vx == 0) it.thrown = false;
+      if (it.vx == 0) it.thrown = it.knocked = false;
     }
     if (it.y > screenH + FALL_RESET_DEPTH) {
       it.state = ItemState::None;  // lost down a pit
@@ -3936,7 +4191,7 @@ void updateItems(const Player& p, Gorilla* gorillas, Status& st, uint32_t now,
     if (p.ducking) {
       if (carriedItem() < 0 && carriedBean() < 0) {
         it.state = ItemState::Carried;
-        it.thrown = false;
+        it.thrown = it.knocked = false;
         audioPlayTone(784, 40);
       }
       continue;
@@ -3946,34 +4201,8 @@ void updateItems(const Player& p, Gorilla* gorillas, Status& st, uint32_t now,
     if (right ? p.vx > 0.3f : p.vx < -0.3f) {
       const float speed = max(ITEM_SLIDE_SPEED, fabsf(p.vx) + 1.5f);
       it.vx = right ? speed : -speed;
-      it.thrown = false;
+      it.thrown = it.knocked = false;
     }
-  }
-}
-
-// A bird standing up against direction blocks throws through them, whichever
-// way they point: the item starts on their far side, if there is room there.
-void throwThroughArrows(Item& it, const Player& p, int16_t screenH) {
-  const int16_t s = itemSize(it);
-  const int step = p.facingRight ? 1 : -1;
-  const auto arrowsIn = [&](int16_t col) {
-    for (int16_t row = 0; row < MAX_ROWS; ++row) {
-      if (solidTile(col, row) && arrowAt(col, row) != ARROW_NONE &&
-          rowTop(row, screenH) < it.y - 1.0f &&
-          rowBottom(row, screenH) > it.y - s) {
-        return true;
-      }
-    }
-    return false;
-  };
-  // The column just past the bird's front.
-  int16_t col = columnAt(p.facingRight ? p.x + PLAYER_W + 2.0f : p.x - 2.0f);
-  if (!arrowsIn(col)) return;
-  while (arrowsIn(col)) col += step;
-  const float x = p.facingRight ? col * TILE : (col + 1) * TILE - s;
-  if (!itemBlocked(x, it.y, s, p.facingRight ? ARROW_RIGHT : ARROW_LEFT,
-                   screenH)) {
-    it.x = x;
   }
 }
 
@@ -3988,6 +4217,7 @@ void throwItem(Item& it, const Player& p, int16_t screenH) {
   it.vx = (p.facingRight ? speed : -speed) + p.vx * 0.3f;
   it.vy = THROW_LIFT;
   it.thrown = true;
+  it.knocked = false;
   it.armed = false;
   throwThroughArrows(it, p, screenH);
   audioPlayTone(600, 40);

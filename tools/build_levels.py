@@ -277,6 +277,7 @@ def parse_map(lines, is_sub):
     spots, infinities, coins, greens, items = [], [], [], [], []
     frogs, mages = [], []
     cardboard = set()  # cells a cardboard box ends up in
+    piled = set()      # cells a gorilla ends up in
     loose = []         # eggs, rats, beans and keys placed in the map
     for col in range(width):
         for row in range(rows):
@@ -286,8 +287,16 @@ def parse_map(lines, is_sub):
             elif ch == "N":
                 nests.append((col, stand_row("N (nest)", col, row)))
             elif ch in ("G", "g"):
-                gorillas.append((col, stand_row("G/g (gorilla)", col, row),
-                                 1 if ch == "g" else 0))
+                # Gorillas also come to rest on each other, so they stack.
+                at = row
+                while (at > 0 and not holds(col, at - 1)
+                       and (col, at - 1) not in piled):
+                    at -= 1
+                if at == 0:
+                    raise LevelError(f"G/g (gorilla) at column {col + 1} "
+                                     "has no ground underneath")
+                piled.add((col, at))
+                gorillas.append((col, at, 1 if ch == "g" else 0))
             elif ch == "F":
                 foxes.append((col, stand_row("F (fox)", col, row)))
             elif ch == "f":

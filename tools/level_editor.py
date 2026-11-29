@@ -505,6 +505,12 @@ class Renderer:
                 x = gx * TILE + (TILE - sprite.width) // 2 - left
                 # coins float in the middle of their cell, the rest sit on it
                 lift = (TILE - sprite.height) // 2 if line[gx] == "C" else 0
+                if line[gx] in ("G", "g"):  # on another's head, not its cell
+                    under = gy + 1
+                    while (under < section.rows
+                           and section.grid[under][gx] in ("G", "g")):
+                        lift += sprite.height - TILE
+                        under += 1
                 y = floor - sprite.height - lift - top
                 paste_clipped(image, sprite, x, y)
         self.paste_locks(image, section, left, top, first, last)

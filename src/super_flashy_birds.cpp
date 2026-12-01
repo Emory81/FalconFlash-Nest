@@ -784,10 +784,11 @@ bool landOnSurface(Player& p, int16_t screenH) {
 
 // Y of the highest surface at or below `fromY` under a span of width `w`
 // (needs `minOverlap` px over a column), or a negative value if there is none.
-// `forBird` applies the direction block rules.
+// `forBird` applies the direction block rules. `underArrows` (rats) lets the
+// ground show through direction blocks standing on it, which they run through.
 float surfaceBelow(float x, float w, float fromY, float minOverlap,
                    int16_t screenH, bool forBird = false,
-                   bool skipYellow = false) {
+                   bool skipYellow = false, bool underArrows = false) {
   float best = 1e9f;
   const int16_t first = columnAt(x);
   const int16_t last = columnAt(x + w - 0.01f);
@@ -798,6 +799,7 @@ float surfaceBelow(float x, float w, float fromY, float minOverlap,
     for (int16_t r = 0; r < MAX_ROWS; ++r) {
       const bool top = forBird ? blocksBird(col, r, ARROW_DOWN) &&
                                      !plainTile(col, r + 1)
+                       : underArrows ? solidTile(col, r) && !plainTile(col, r + 1)
                                : solidTile(col, r) && !solidTile(col, r + 1);
       if (!top || (skipYellow && yellowTile(col, r))) continue;
       const float surface = rowTop(r, screenH);
@@ -3504,6 +3506,30 @@ void updateKeys(const Player& p, Gorilla* gorillas, int16_t screenW,
 void knockOff(const uint16_t* art, int16_t w, int16_t h, float x, float y,
               float fromX);
 
+// What a rat stepping to nextX would walk into among the cardboard boxes: 0
+// nothing, 1 a single box (it can hop onto it), 2 a box with another on it.
+int cardboardInRatsWay(const Rat& r, float nextX) {
+  int found = 0;
+  for (const auto& it : items) {
+    if (it.state != ItemState::Free || it.kind != ItemKind::Cardboard ||
+        nextX + RAT_W <= it.x || nextX >= it.x + CARDBOARD_SIZE ||
+        r.y <= it.y - CARDBOARD_SIZE + 1.0f || r.y - TILE >= it.y - 1.0f ||
+        (it.x + CARDBOARD_SIZE / 2.0f > r.x + RAT_W / 2.0f) != (nextX > r.x)) {
+      continue;
+    }
+    found = 1;
+    for (const auto& o : items) {
+      if (&o != &it && o.state == ItemState::Free &&
+          o.kind == ItemKind::Cardboard &&
+          fabsf(o.y - (it.y - CARDBOARD_SIZE)) < 2.0f &&
+          min(o.x, it.x) + CARDBOARD_SIZE - max(o.x, it.x) > 4.0f) {
+        return 2;
+      }
+    }
+  }
+  return found;
+}
+
 // The middle of the nearest loose key an awake rat can see, or -1. It looks
 // along its own level and one block up or down, and over anything one block high
 // but not through taller walls or stacks of boxes.
@@ -3652,7 +3678,8 @@ bool updateObjects(Player& p, Status& st, uint32_t now, int16_t screenH,
     const float prevY = r.y;
     r.vy = min(r.vy + GRAVITY, MAX_FALL);
     r.y += r.vy;
-    const float surface = surfaceBelow(r.x, RAT_W, prevY, 4.0f, screenH);
+    const float surface =
+        surfaceBelow(r.x, RAT_W, prevY, 4.0f, screenH, false, false, true);
     if (r.vy >= 0 && surface >= 0 && r.y >= surface) {
       r.y = surface;
       r.vy = 0;
@@ -3687,11 +3714,12 @@ bool updateObjects(Player& p, Status& st, uint32_t now, int16_t screenH,
         };
         if (nextX >= 0 && nextX + RAT_W <= worldW() &&
             !gorillaInRatsWay(gorillas, r, nextX)) {
-          if (!filled(front, row)) {
+          const int box = cardboardInRatsWay(r, nextX);
+          if (!filled(front, row) && box == 0) {
             // It steps down one block, but not off anything higher, and it
             // does not cross a one-block gap. Judged under its front paws.
             const auto under = [&](float x) {
-              return surfaceBelow(x, 2, r.y, 0.5f, screenH);
+              return surfaceBelow(x, 2, r.y, 0.5f, screenH, false, false, true);
             };
             const auto level = [&](float x) {
               const float ground = under(x);
@@ -3706,7 +3734,7 @@ bool updateObjects(Player& p, Status& st, uint32_t now, int16_t screenH,
                      !(level(paws) && level(nextPaws + dir * TILE));
             }
             if (safe) r.x = nextX;
-          } else if (r.vy == 0 && !filled(front, row + 1) &&
+          } else if (r.vy == 0 && box != 2 && !filled(front, row + 1) &&
                      !filled(columnAt(r.x), row + 1) &&
                      !filled(columnAt(r.x + RAT_W - 0.01f), row + 1)) {
             r.vy = RAT_JUMP_VELOCITY;  // only one block up: hop onto it

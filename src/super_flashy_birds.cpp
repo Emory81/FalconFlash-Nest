@@ -651,13 +651,22 @@ float boxHeight(const Player& p) {
   return (p.ducking ? DUCK_H : PLAYER_H) - BIRD_SINK;
 }
 
+// How far (px) the bird must overlap something to land on it or head-bump a box.
+constexpr float SUPPORT_OVERLAP = 4.0f;
+
 // Block the player at the sides of solid tiles. Only a bird that moved
 // sideways into a tile is pushed back out; one already beside or over it
 // (walking off a ledge, falling past it) just keeps falling, which avoids
 // snapping sideways at cliff edges.
-void resolveWalls(Player& p, float prevX, int16_t screenH) {
+void resolveWalls(Player& p, float prevX, int16_t screenH,
+                  bool keepSpeed = false) {
   const float top = p.y - boxHeight(p);
   const float bottom = p.y;
+  // A corner the head has just come up into is a head bump, not a wall:
+  // bumpHead deals with it, and the bird keeps its speed.
+  const auto headBump = [&](float underside) {
+    return p.vy < 0 && top < underside && top - p.vy >= underside - 4;
+  };
   const int16_t first = columnAt(p.x);
   const int16_t last = columnAt(p.x + PLAYER_W - 0.01f);
   for (int16_t c = first; c <= last; ++c) {
@@ -674,14 +683,18 @@ void resolveWalls(Player& p, float prevX, int16_t screenH) {
           bottom - p.vy <= rowTop(r, screenH) + 1.0f) {
         continue;  // dropping into a direction block from above
       }
+      if (r > 0 && blocksJump(c, r) && !plainTile(c, r - 1) &&
+          headBump(rowBottom(r, screenH))) {
+        continue;
+      }
       if (prevX + PLAYER_W <= c * TILE + 0.01f) {
         if (!blocksBird(c, r, ARROW_RIGHT)) continue;
         p.x = c * TILE - PLAYER_W;  // came from the left
-        p.vx = 0;
+        if (!keepSpeed) p.vx = 0;
       } else if (prevX >= (c + 1) * TILE - 0.01f) {
         if (!blocksBird(c, r, ARROW_LEFT)) continue;
         p.x = (c + 1) * TILE;  // came from the right
-        p.vx = 0;
+        if (!keepSpeed) p.vx = 0;
       }
       break;
     }
@@ -691,12 +704,17 @@ void resolveWalls(Player& p, float prevX, int16_t screenH) {
     if (b.broken) continue;
     if (b.y >= bottom - 1.0f || b.y + b.h <= top) continue;
     if (p.x + PLAYER_W <= b.x || p.x >= b.x + b.w) continue;
+    if (headBump(b.y + b.h) &&
+        min(p.x + PLAYER_W, static_cast<float>(b.x + b.w)) -
+                max(p.x, static_cast<float>(b.x)) >= SUPPORT_OVERLAP) {
+      continue;
+    }
     if (prevX + PLAYER_W <= b.x + 0.01f) {
       p.x = b.x - PLAYER_W;
-      p.vx = 0;
+      if (!keepSpeed) p.vx = 0;
     } else if (prevX >= b.x + b.w - 0.01f) {
       p.x = b.x + b.w;
-      p.vx = 0;
+      if (!keepSpeed) p.vx = 0;
     }
   }
 }
@@ -704,7 +722,6 @@ void resolveWalls(Player& p, float prevX, int16_t screenH) {
 // How far (px) the bird's box must overlap a column to stand on it. Landing on
 // any overlapped column, not just the one under the center, means the bird
 // can't fall through the corner of a block it jumped onto.
-constexpr float SUPPORT_OVERLAP = 4.0f;
 
 float columnOverlap(const Player& p, int16_t col) {
   const float left = max(p.x, static_cast<float>(col * TILE));
@@ -3505,8 +3522,8 @@ float keySeenByRat(const Rat& r, int16_t screenH) {
     bool hidden = false;
     for (int16_t col = columnAt(min(eyeX, keyX)); col <= columnAt(max(eyeX, keyX));
          ++col) {
-      if ((solidTile(col, row) || boxAt(col, row, screenH)) &&
-          (solidTile(col, row + 1) || boxAt(col, row + 1, screenH))) {
+      if ((plainTile(col, row) || boxAt(col, row, screenH)) &&
+          (plainTile(col, row + 1) || boxAt(col, row + 1, screenH))) {
         hidden = true;
       }
     }
@@ -3664,8 +3681,9 @@ bool updateObjects(Player& p, Status& st, uint32_t now, int16_t screenH,
         const int16_t front = columnAt(dir > 0 ? nextX + RAT_W : nextX);
         const int16_t row =
             static_cast<int16_t>(floorf((screenH - (r.y - 2)) / TILE));
+        // Direction blocks do not stop a rat: it runs through them.
         const auto filled = [&](int16_t col, int16_t at) {
-          return solidTile(col, at) || boxAt(col, at, screenH);
+          return plainTile(col, at) || boxAt(col, at, screenH);
         };
         if (nextX >= 0 && nextX + RAT_W <= worldW() &&
             !gorillaInRatsWay(gorillas, r, nextX)) {
@@ -5155,14 +5173,18 @@ void runSuperFlashyBirds(TFT_eSPI& display) {
       p.y += p.vy;
 
       // Keep the player inside the world's left and right bounds in the air.
-      if (p.x < 0) { p.x = 0; p.vx = 0; }
-      if (p.x + PLAYER_W > worldW()) { p.x = worldW() - PLAYER_W; p.vx = 0; }
+      // A gliding bird keeps its speed against a wall, and goes on once past it.
+      if (p.x < 0) { p.x = 0; if (!gliding) p.vx = 0; }
+      if (p.x + PLAYER_W > worldW()) {
+        p.x = worldW() - PLAYER_W;
+        if (!gliding) p.vx = 0;
+      }
 
       // Land on a surface under the bird's center (a pit has none), bump the
       // head on tile undersides, and block the sides of solid tiles.
       p.onGround = landOnSurface(p, worldH);
       breakBricksAhead(p, prevX, gorillas);
-      resolveWalls(p, prevX, worldH);
+      resolveWalls(p, prevX, worldH, gliding && !p.onGround);
       bumpHead(p, worldH);
       unstick(p, worldH);
     }

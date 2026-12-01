@@ -124,7 +124,8 @@ XXXXXXXXXXXX..XX
   the row 3 above the ground (two empty rows under it) can be walked under and
   bumped by jumping. Directly above the ground it is a crate you walk into.
 - **Direction blocks:** one-way blocks. They stop you only when you move against
-  the arrow, and you pass through the other three ways. Enemies cannot pass
+  the arrow, and you pass through the other three ways. Rats run through them
+  sideways whichever way they point; other enemies cannot pass
   them. One that touches an `X` (beside, above or below), or touches another
   grassy direction block, is drawn grassy.
 - **Dirt:** only the cells you mark with `H` are drawn, so fill in every cell

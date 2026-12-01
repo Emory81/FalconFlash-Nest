@@ -24,9 +24,17 @@ python tools/level_editor.py
 ```
 
 It opens `level1.txt` (or pass another file) and needs Pillow
-(`pip install pillow`). Left-click or drag to place, right-click to erase,
+(`pip install pillow`). Left-click or drag to place. To erase, use the eraser (`E`).
+Right-click or right-drag to select blocks (hold Ctrl to select more), then
+left-drag one of them to move them all; Delete removes them, and a left-click
+anywhere else deselects.
 Shift+drag to fill an area, middle-click to pick up the block under the mouse.
 The arrow keys pick the direction block pointing that way.
+Scroll with the mouse wheel (Shift for sideways); the view can go past the
+edges of the map. Ctrl+wheel zooms in steps of 0.25, or type any zoom from 0.25
+to 8 in the Zoom box and press Enter.
+To fill a mystery box, place a coin, egg, cardboard box or tennis ball on top
+of it; only that comes out in the game. Placing a mystery box again empties it.
 Keys: `E` switches the eraser on and off, `1` grass (press again for yellow
 grass), `2` dirt, `3` box, `4` mystery box, `5` coin.
 Enemies, the start, the nest, cardboard boxes and tennis balls are shown where
@@ -44,9 +52,12 @@ are padded with air, so you don't need trailing dots.
 | `X` | grass ground (solid) |
 | `H` | dirt / background (decoration, not solid) |
 | `Y` | yellow grass (stand on it; pass through from below and the sides; crouch to drop) |
+| `=` | wood (solid like grass; faces along its longer line) |
+| `x` | chain on wood |
+| `l` | lock (a solid block beside chained wood) |
 | `S` | player start (exactly one) |
 | `N` | a nest, the goal (at least one; reaching any of them finishes the level) |
-| `G` | gorilla (patrols back and forth) |
+| `G` | gorilla (patrols back and forth; both gorillas push cardboard boxes, keys and rats along, and rats cannot walk past them) |
 | `g` | red gorilla (chases you) |
 | `O` | golden egg (collectible; hangs exactly where you draw it) |
 | `I` | infinity egg (like a golden egg, but the total is never shown) |
@@ -58,16 +69,26 @@ are padded with air, so you don't need trailing dots.
 | `c` | green egg (extra life; hangs where you draw it) |
 | `F` | fox |
 | `f` | glow frog (hops faster the nearer you get, sometimes sideways; stomp it) |
-| `A` | rat (waits until you come near, then chases you) |
+| `w` | MagiCcoon (stands and fires bursts of three red rings; teleports every 2.5 s; stomp it) |
+| `K` | MagiCcoon holding a key |
+| `y` | key (drops to the ground; touch to take it) |
+| `j` | magic bean (falls like one out of an `m` box) |
+| `A` | rat (waits until you come near, then chases you; hops up or drops down one block, but stops at higher drops and one-block gaps) |
 | `h` | red egg (refills hearts; hangs where you draw it) |
 | `z` | blue egg (speed boost; hangs where you draw it) |
 | `k` | rotten egg (looks like a red egg; a rat hatches when you come near) |
+| `V` | pocket watch (stops enemies and the timers; hangs where you draw it) |
 | `B` | box (breaks when bumped from below) |
 | `M` | mystery box (hatches an egg: red refills hearts, blue is speed, green is an extra life, or sometimes a rat) |
 | `m` | magic bean box (pushes out a bean) |
 | `b` | coin brick (looks like a box; gives one coin, then darkens and stays) |
+| `?` | hidden coin brick (unseen and passable until hit from below; then gives a coin and stays) |
+| `q` `o` `i` | mystery box holding a coin, golden egg or infinity egg |
+| `e` `r` `u` `n` | mystery box holding a green, red, blue or rotten egg |
+| `p` `t` | mystery box holding a cardboard box or tennis ball |
+| `W` | mystery box holding a pocket watch (stops enemies and the timers as long as a blue egg lasts) |
 | `P` | cardboard box (push, carry and throw; stuns enemies) |
-| `T` | tennis ball (like the cardboard box, but kills enemies) |
+| `T` | tennis ball (like the cardboard box, but kills enemies other than gorillas) |
 | `0`-`9` | bean spot: a vine from here leads to that sublevel |
 
 Symbols are case-sensitive: `G` and `g` are different gorillas. Anything not in
@@ -107,10 +128,11 @@ XXXXXXXXXXXX..XX
   them. One that touches an `X` (beside, above or below), or touches another
   grassy direction block, is drawn grassy.
 - **Dirt:** only the cells you mark with `H` are drawn, so fill in every cell
-  you want. A coin or egg with `H` on both sides keeps the dirt behind it, and
-  so does a coin, egg or start point with `H` on three or more of its four
-  sides. A coin or enemy (`C`, `G`, `g`, `F`) needs `H` on only two of its
-  four sides, any two. An `H` directly under an `X` is drawn shaded, and so are the edges
+  you want. Coins, eggs, enemies, the start and nest, cardboard boxes and tennis
+  balls keep the background behind them by group: all the ones touching each
+  other are judged together, and get it if more of the cells around the outside
+  of the group are `H` than open air (solid blocks count neither way). One with
+  `H` on two opposite sides always keeps it. An `H` directly under an `X` is drawn shaded, and so are the edges
   and corners of an `H` that border open sky.
 - **Golden eggs in the nest:** each golden egg you have collected on the
   level shows up sitting in the goal nest. Infinity eggs don't.
@@ -119,6 +141,35 @@ XXXXXXXXXXXX..XX
   back when the area is loaded again.
 - **Height:** up to 32 rows. The screen shows 15 rows, so taller maps scroll up
   and down to follow the bird; shorter ones sit at the bottom.
+
+## Wood, chains, locks and keys
+
+- **Wood** is solid ground. Each piece faces along whichever line of wood
+  through it is longer (flat when they are equal), and pieces facing the same
+  way side by side are drawn as one thick beam with a lightly speckled middle.
+- **Chains** lie on wood.
+- A **lock** is a solid block of its own beside chained wood. Its shackle turns
+  to reach onto that wood (above first, then below, left, right), and the
+  chains run through it.
+- **Keys** can be placed with `y`, or held by a MagiCcoon placed with `K`: its
+  key drops once it is dead and no other MagiCcoon is left on screen.
+- Touch a key to take it; it rides on your back. Then touch a lock block: the
+  lock, the chains joined to it and the wood under those chains disappear. Bare
+  wood stays. One key opens one lock.
+- A thrown or sliding cardboard box or tennis ball that hits a key sends it
+  sliding.
+- An awake rat that sees a loose key (nearby, level with it or one block up or down,
+  with nothing two blocks high between) runs to it and carries it off instead of chasing
+  you. With the key it chases you again; kill it to get the key back.
+- Keys go with you into sublevels, and are lost when you die. Locks and
+  MagiCcoons come back when the level restarts.
+
+## MagiCcoon blasts and bricks
+
+The rings fly through everything, but now and then one passing through a plain
+brick (`B`) turns it into a coin, a green, red or blue egg, a pocket watch, a
+gorilla or red gorilla, a fox, a cardboard box or a tennis ball. At most six
+extra of each sort (eggs and coins counted together) can be around at once.
 
 ## Magic beans, vines and sublevels
 
@@ -132,6 +183,15 @@ XXXXXXXXXXXX..XX
   areas. Hold crouch for a second to set it down one block ahead.
 - A bean that falls down a pit drops out of the sky again in the same column.
 - Climbing off the top of the screen takes you to a sublevel.
+
+**Safe pits:** a number on the **lowest row** of a map is a safe pit, with no
+ground under it. A bird that drops through it off the screen goes to that
+sublevel instead of dying (to sublevel `0` if there is no such one). Put
+several side by side for a wider pit. Falling out of that sublevel drops you
+back into the main level beside the pit, on the side you came from.
+
+The screen breaks up into blocks and back again whenever you go between the main
+level and a sublevel.
 
 **Sublevels** go in the same file, under the main map. A line holding only one
 digit starts that sublevel:
@@ -180,9 +240,25 @@ nest in its main map or a sublevel.
   to its front.
 - A tennis ball flies faster than a cardboard box.
 - A thrown cardboard box knocks an enemy back and stuns it for about 2 seconds.
-  A stunned enemy can't hurt you. A thrown tennis ball kills it.
+  A stunned enemy can't hurt you. A thrown tennis ball kills it, except a
+  gorilla or red gorilla: it blocks the ball, which bounces off.
+- A thrown tennis ball flies through any direction block, sideways or upward,
+  whichever way it points; one still holds it up if it comes down on it.
+- Standing right against a direction block, you throw through it, whichever way
+  it points, as long as there is room on the other side.
 - A thrown box or ball collects the eggs and coins it touches for you. A rotten
   egg it hits cracks open instead.
+- A tennis ball that hits a cardboard box in a stack knocks that box out of it,
+  the way the ball was going. The knocked box slides through direction blocks.
+- A tennis ball also pushes along a single cardboard box that is sitting still.
+- Gorillas stack too: draw them above each other. The bottom one walks and
+  carries the rest.
+- A thrown cardboard box knocks a gorilla off whatever it is standing on,
+  stunned, the way the box was going; any gorillas on it drop. With a block
+  right above its head, it is shoved one block along instead.
+- Cardboard boxes, keys and gorillas fit in a space one block wide or high. One
+  with its middle over a one-block hole drops in (a gorilla only if the hole has
+  a floor).
 - Every direction block holds them up, whichever way its arrow points.
 - One that falls down a pit is gone until the level restarts.
 

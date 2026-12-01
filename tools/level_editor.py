@@ -24,10 +24,12 @@ TILE = levels.TILE
 ART = levels.ROOT / "include" / "art" / "super-flashy-birds"
 ICON = Path(__file__).resolve().with_suffix(".ico")
 ARROWS = levels.ARROWS            # "RLUD"
+WOOD = levels.WOOD                # "=x"
 ANGLES = (0, 180, 90, 270)        # counterclockwise, from art pointing right
-BOXES = "BMmb"
+BOXES = levels.BOXES
 SPRITE_CHARS = "SNGgFfOICcPThzkA"
-ZOOMS = (1, 2, 3, 4)
+ZOOMS = (0.5, 0.75, 1, 1.25, 1.5, 2, 2.5, 3, 3.5, 4, 5, 6)  # offered
+ZOOM_MIN, ZOOM_MAX, ZOOM_STEP = 0.25, 8.0, 0.25  # any number typed in between
 UNDO_LIMIT = 200
 NEW_WIDTH, NEW_HEIGHT = 60, 15
 
@@ -36,19 +38,28 @@ PALETTE = [
                  ("Y", "Yellow grass"), (".", "Eraser (air)")]),
     ("Direction blocks", [("R", "Right"), ("L", "Left"), ("U", "Up"),
                           ("D", "Down")]),
+    ("Wood and locks", [("=", "Wood"), ("x", "Chain (on wood)"),
+                        ("l", "Lock (by a chain)"),
+                        ("K", "Key holder (on raccoon)")]),
     ("Boxes", [("B", "Box"), ("M", "Mystery box"), ("m", "Magic bean box"),
-               ("b", "Coin brick")]),
+               ("b", "Coin brick"), ("?", "Hidden coin brick"),
+               ("W", "Mystery box: pocket watch")]),
     ("Throwables", [("P", "Cardboard box"), ("T", "Tennis ball")]),
     ("Characters", [("S", "Player start"), ("N", "Nest (goal)"),
                     ("G", "Gorilla"), ("g", "Red gorilla"), ("F", "Fox"),
-                    ("A", "Rat"), ("f", "Glow frog")]),
+                    ("A", "Rat"), ("f", "Glow frog"),
+                    ("w", "MagiCcoon")]),
     ("Collectibles", [("C", "Coin"), ("O", "Golden egg"),
                       ("I", "Infinity egg"), ("c", "Green egg (life)"),
                       ("h", "Red egg (hearts)"), ("z", "Blue egg (speed)"),
-                      ("k", "Rotten egg (rat)")]),
+                      ("k", "Rotten egg (rat)"),
+                      ("V", "Pocket watch"), ("j", "Magic bean"),
+                      ("y", "Key")]),
 ]
 NAMES = {ch: name for _, items in PALETTE for ch, name in items}
 NAMES.update({d: f"Bean spot for sublevel {d}" for d in "0123456789"})
+NAMES.update({box: f"Mystery box: {NAMES[thing].split(' (')[0].lower()}"
+              for thing, box in levels.MYSTERY_OF.items()})
 
 
 # --------------------------------------------------------------------- files
@@ -156,6 +167,17 @@ def shaded(image, factor):
     return out
 
 
+def wood_inside(middle, x, y):
+    """A pixel inside a wood group, speckled as woodInside() in the game."""
+    h = (x * 374761393 + y * 668265263) & 0xFFFFFFFF
+    h = ((h ^ (h >> 13)) * 1274126177) & 0xFFFFFFFF
+    roll = (h ^ (h >> 16)) % 14
+    if roll > 1:
+        return middle
+    sixteenths = 21 if roll == 0 else 11
+    return tuple(min(255, v * sixteenths // 16) for v in middle[:3]) + (255,)
+
+
 class Art:
     def __init__(self):
         self.sky = load("Sky.png")
@@ -178,19 +200,52 @@ class Art:
         coin_box = box.copy()  # the game draws it like B; mark it here
         coin = load("Coin.png").resize((9, 9), Image.NEAREST)
         coin_box.alpha_composite(coin, (7, 7))
+        hidden_box = coin_box.copy()  # unseen in the game: faint here
+        hidden_box.putalpha(hidden_box.getchannel("A").point(
+            lambda a: a * 2 // 5))
         self.sprites = {
             "B": box, "M": mystery, "m": bean_box, "b": coin_box,
+            "?": hidden_box,
             "P": load("CardboardBox.png"), "T": load("TennisBall.png"),
             "S": load("FlashyBirdStandStill.png"), "N": load("Nest.png"),
             "G": load("Gorilla.png"), "g": load("RedGorilla.png"),
             "F": load("Fox.png"), "C": load("Coin.png"),
             "f": load("GlowFrog.png"),
+            "w": load("MagiCcoon.png"),
             "O": load("GoldenEgg.png"), "I": load("InfinityEgg.png"),
             "c": load("GreenEgg.png"), "h": load("RedEgg.png"),
             "z": load("BlueEgg.png"), "A": load("Rat.png"),
+            "V": load("PocketWatch.png"),
+            "j": load("MagicBean.png"), "y": load("Key.png"),
             # the game draws it as a red egg until it wakes; show it cracking
             "k": load("CrackingEgg.png"),
         }
+        # the key holder: a raccoon with the key over its head, as in the game
+        mage, key = self.sprites["w"], load("Key.png")
+        holder = Image.new("RGBA", (max(mage.width, key.width),
+                                    mage.height + key.height - 2), (0, 0, 0, 0))
+        holder.alpha_composite(mage, ((holder.width - mage.width) // 2,
+                                      key.height - 2))
+        holder.alpha_composite(key, ((holder.width - key.width) // 2, 0))
+        self.sprites["K"] = holder
+        self.wood, self.chain = load("WoodTile.png"), load("Chain.png")
+        lock = load("Lock.png")
+        # keyed by the side its shackle points to, as drawLock() in the game
+        self.locks = {
+            "up": lock,
+            "down": lock.transpose(Image.FLIP_TOP_BOTTOM),
+            "left": lock.transpose(Image.ROTATE_90),
+            "right": lock.transpose(Image.ROTATE_270),
+        }
+        self._wood_cache = {}
+        # filled mystery boxes: what is inside, small, in the corner
+        for thing, box in levels.MYSTERY_OF.items():
+            filled = mystery.copy()
+            inside = self.sprites[thing].convert("RGBA")
+            inside.thumbnail((10, 10), Image.NEAREST)
+            filled.alpha_composite(inside, (TILE - inside.width,
+                                            TILE - inside.height))
+            self.sprites[box] = filled
         for digit in "0123456789":
             spot = Image.new("RGBA", (TILE, TILE), (0, 0, 0, 0))
             draw = ImageDraw.Draw(spot)
@@ -198,7 +253,40 @@ class Art:
                            outline=(255, 255, 255, 255))
             draw.text((5, 2), digit, fill=(255, 255, 255, 255))
             self.sprites[digit] = spot
+        # on the lowest row a number is a safe pit
+        self.pits = {}
+        for digit in "0123456789":
+            pit = load("SafePit.png")
+            ImageDraw.Draw(pit).text((5, 2), digit, fill=(255, 255, 255, 255))
+            self.pits[digit] = pit
         self._dirt_cache = {}
+
+    def wood_tile(self, vertical, light, dark, chain, col=0, row=0):
+        """A wood tile as woodArt() and chainArt() in the game draw it. chain
+        is None, or True for a chain that hangs upright."""
+        speckled = light or dark  # these differ from cell to cell
+        cache_key = (vertical, light, dark, chain,
+                     (col, row) if speckled else None)
+        if cache_key not in self._wood_cache:
+            source = self.wood.load()
+            tile = Image.new("RGBA", (TILE, TILE))
+            px = tile.load()
+            for y in range(TILE):
+                for x in range(TILE):
+                    along, across = (y, x) if vertical else (x, y)
+                    inside = (light and across < 8) or (dark and across >= 8)
+                    # row 3 is a plain row of the middle color
+                    px[x, y] = (wood_inside(source[0, 3], col * TILE + x,
+                                            row * TILE + y)
+                                if inside else source[along, across])
+            if chain is not None:
+                links = self.chain
+                if chain:  # turned on end, rows becoming columns
+                    links = links.transpose(Image.TRANSPOSE)
+                off = (TILE - self.chain.height) // 2
+                tile.alpha_composite(links, (off, 0) if chain else (0, off))
+            self._wood_cache[cache_key] = tile
+        return self._wood_cache[cache_key]
 
     def dirt(self, key, under_grass, sky_sides):
         """A background tile with the shading the game gives it."""
@@ -230,15 +318,14 @@ def tile_keys(section):
             return grid[rows - 1 - row][col]
         return "."
 
-    dirt = {(c, r) for c in range(width) for r in range(rows)
-            if levels.is_dirt(cell, c, r, width, rows)}
+    dirt = levels.dirt_cells(cell, width, rows)
     solid, arrows, yellow = [], [], []
     for col in range(width):
         s_mask = y_mask = 0
         a_masks = [0] * len(ARROWS)
         for row in range(rows):
             ch = cell(col, row)
-            if ch in "XY" + ARROWS:
+            if ch in "XY" + ARROWS:  # not wood: it leaves arrows plain
                 s_mask |= 1 << row
             if ch in ARROWS:
                 a_masks[ARROWS.index(ch)] |= 1 << row
@@ -248,7 +335,7 @@ def tile_keys(section):
         solid.append(s_mask)
         arrows.append(tuple(a_masks))
         yellow.append(y_mask)
-    grassy = levels.grassy_masks(solid, arrows, yellow)
+    grassy = levels.grassy_masks(solid, arrows, yellow, [0] * width)
 
     def is_grass(col, row):
         return cell(col, row) in ("X", "Y")
@@ -256,7 +343,36 @@ def tile_keys(section):
     def is_sky(col, row):
         if not (0 <= col < width and row >= 0):
             return False
-        return cell(col, row) not in "XY" + ARROWS + BOXES and (col, row) not in dirt
+        return (cell(col, row) not in "XY" + ARROWS + BOXES + WOOD + "l"
+                and (col, row) not in dirt)
+
+    def is_wood(col, row):
+        return cell(col, row) in tuple(WOOD)
+
+    def runs_vertical(col, row):
+        def run(dc, dr):
+            n = 0
+            while is_wood(col + (n + 1) * dc, row + (n + 1) * dr):
+                n += 1
+            return n
+        return run(0, 1) + run(0, -1) > run(1, 0) + run(-1, 0)
+
+    def wood_key(col, row):
+        vertical = runs_vertical(col, row)
+
+        def joins(c, r):
+            return is_wood(c, r) and runs_vertical(c, r) == vertical
+
+        light = joins(col - 1, row) if vertical else joins(col, row + 1)
+        dark = joins(col + 1, row) if vertical else joins(col, row - 1)
+        chain = None
+        if cell(col, row) == "x":
+            def linked(c, r):
+                return cell(c, r) in ("x", "l")
+            across = linked(col - 1, row) + linked(col + 1, row)
+            upright = linked(col, row - 1) + linked(col, row + 1)
+            chain = vertical if across == upright else upright > across
+        return ("wood", vertical, light, dark, chain, col, row)
 
     keys = {}
     for col in range(width):
@@ -267,7 +383,8 @@ def tile_keys(section):
                 edges = ""
                 if ch == "Y" or not cloud:
                     above = cell(col, row + 1)
-                    if (col, row + 1) in dirt or above in tuple(ARROWS + BOXES):
+                    if ((col, row + 1) in dirt
+                            or above in tuple(ARROWS + BOXES + WOOD + "l")):
                         edges += "t"
                     if not is_grass(col, row - 1):
                         edges += "b"
@@ -283,6 +400,8 @@ def tile_keys(section):
                                             ("r", col + 1, row))
                     if cell(c, r) == ch)
                 key = ("grass", base, edges, joins)
+            elif ch in tuple(WOOD):
+                key = wood_key(col, row)
             elif (col, row) in dirt:
                 sides = tuple((dc, dr) for dr in (-1, 0, 1) for dc in (-1, 0, 1)
                               if (dc or dr) and is_sky(col + dc, row + dr))
@@ -353,6 +472,9 @@ class Renderer:
         if key[0] == "dirt":
             self.base.alpha_composite(self.art.dirt(*key[1:]), (x, y))
             return
+        if key[0] == "wood":
+            self.base.alpha_composite(self.art.wood_tile(*key[1:]), (x, y))
+            return
         tile = self.art.tiles[key[1]]
         if key[0] == "grass":
             tile = joined(tile, key[3])
@@ -376,14 +498,44 @@ class Renderer:
                 continue
             for gx in range(first, last):
                 sprite = self.art.sprites.get(line[gx])
+                if line[gx].isdigit() and gy == section.rows - 1:
+                    sprite = self.art.pits[line[gx]]
                 if sprite is None:
                     continue
                 x = gx * TILE + (TILE - sprite.width) // 2 - left
                 # coins float in the middle of their cell, the rest sit on it
                 lift = (TILE - sprite.height) // 2 if line[gx] == "C" else 0
+                if line[gx] in ("G", "g"):  # on another's head, not its cell
+                    under = gy + 1
+                    while (under < section.rows
+                           and section.grid[under][gx] in ("G", "g")):
+                        lift += sprite.height - TILE
+                        under += 1
                 y = floor - sprite.height - lift - top
                 paste_clipped(image, sprite, x, y)
+        self.paste_locks(image, section, left, top, first, last)
         return image
+
+    def paste_locks(self, image, section, left, top, first, last):
+        """Locks go over everything, their shackles on the chains beside."""
+        grid = section.grid
+
+        def chained(x, y):  # y counts down from the top
+            return (0 <= y < section.rows and 0 <= x < section.width
+                    and grid[y][x] == "x")
+
+        spill = self.art.locks["up"].height - TILE
+        for gy, line in enumerate(grid):
+            for gx in range(first, last):
+                if line[gx] != "l":
+                    continue
+                side = next((name for name, x, y in (
+                    ("up", gx, gy - 1), ("down", gx, gy + 1),
+                    ("left", gx - 1, gy), ("right", gx + 1, gy))
+                    if chained(x, y)), "up")
+                x = gx * TILE - left - (spill if side == "left" else 0)
+                y = gy * TILE - top - (spill if side == "up" else 0)
+                paste_clipped(image, self.art.locks[side], x, y)
 
 
 def paste_clipped(image, sprite, x, y):
@@ -406,12 +558,14 @@ class Editor:
         self.brush = tk.StringVar(value="X")
         self.before_eraser = "X"
         self.brush.trace_add("write", self.brush_changed)
-        self.zoom = tk.IntVar(value=2)
+        self.zoom_text = tk.StringVar(value="2")
+        self.zoom = 2.0          # screen pixels per art pixel
         self.show_grid = tk.BooleanVar(value=True)
         self.spot = tk.StringVar(value="0")
         self.status = tk.StringVar()
         self.icons = {}
-        self.stroke = None       # (button, start cell, last cell)
+        self.stroke = None       # (what, start cell, last cell, rect)
+        self.selection = set()   # cells picked with the right button
         self.pending = False
         self.photo = None
         self._build_ui()
@@ -445,11 +599,13 @@ class Editor:
         ttk.Button(top, text="Delete", command=self.delete_sublevel).pack(side="left")
         ttk.Button(top, text="Resize", command=self.ask_resize).pack(side="left", padx=(8, 0))
         ttk.Label(top, text="  Zoom:").pack(side="left")
-        zoom = ttk.Combobox(top, state="readonly", width=3, values=ZOOMS,
-                            textvariable=self.zoom)
+        zoom = ttk.Combobox(top, width=5, values=ZOOMS,
+                            textvariable=self.zoom_text)
         zoom.pack(side="left")
-        zoom.bind("<<ComboboxSelected>>",
-                  lambda e: (self.refresh(), self.canvas.focus_set()))
+        self.zoom_box = zoom
+        zoom.bind("<<ComboboxSelected>>", lambda ev: self.typed_zoom())
+        zoom.bind("<Return>", lambda ev: self.typed_zoom())
+        zoom.bind("<FocusOut>", lambda ev: self.typed_zoom(focus=False))
         ttk.Checkbutton(top, text="Grid", variable=self.show_grid,
                         command=self.refresh).pack(side="left", padx=8)
 
@@ -466,12 +622,12 @@ class Editor:
                 tk.Radiobutton(
                     group, text=name.replace(" (", "\n("), image=self.icon(ch),
                     compound="top", variable=self.brush, value=ch,
-                    indicatoron=False, width=78, height=58, wraplength=78,
-                    selectcolor="#9ecbff").grid(row=i // 4, column=i % 4,
+                    indicatoron=False, width=78, height=54, wraplength=78,
+                    selectcolor="#9ecbff").grid(row=i // 6, column=i % 6,
                                                 sticky="nsew")
         row = ttk.Frame(side)
         row.pack(fill="x", pady=(6, 0))
-        tk.Radiobutton(row, text="Bean spot", variable=self.brush,
+        tk.Radiobutton(row, text="Bean spot / pit", variable=self.brush,
                        value="spot", indicatoron=False, padx=4,
                        selectcolor="#9ecbff").pack(side="left")
         ttk.Combobox(row, state="readonly", width=3, textvariable=self.spot,
@@ -502,8 +658,12 @@ class Editor:
             image = tiles["yellow"]
         elif ch in tuple(ARROWS):
             image = tiles["arrow" + ch]
-        elif ch in self.art.sprites:
-            sprite = self.art.sprites[ch]
+        elif ch in ("=", "x"):
+            image = self.art.wood_tile(False, False, False,
+                                       False if ch == "x" else None)
+        elif ch in self.art.sprites or ch == "l":
+            sprite = (self.art.locks["up"] if ch == "l"
+                      else self.art.sprites[ch])
             side = max(TILE, sprite.width, sprite.height)
             image = Image.new("RGBA", (side, side), (0, 0, 0, 0))
             image.alpha_composite(sprite, ((side - sprite.width) // 2,
@@ -526,18 +686,24 @@ class Editor:
         for key, command in (("n", self.new_level), ("o", self.ask_open),
                              ("s", self.save), ("z", self.undo), ("y", self.redo)):
             self.root.bind(f"<Control-{key}>", lambda e, f=command: f())
+        def shortcut(key, action):
+            self.root.bind(f"<KeyPress-{key}>",
+                           lambda ev: None if ev.widget is self.zoom_box
+                           else action())
+
         # number keys pick a block; 1 swaps between the two grasses
         for key, choices in (("1", ("X", "Y")), ("2", ("H",)), ("3", ("B",)),
                              ("4", ("M",)), ("5", ("C",))):
-            self.root.bind(f"<KeyPress-{key}>",
-                           lambda e, c=choices: self.choose(*c))
+            shortcut(key, lambda c=choices: self.choose(*c))
         # arrow keys pick the direction block pointing that way
         for key, ch in (("Right", "R"), ("Left", "L"), ("Up", "U"),
                         ("Down", "D")):
-            self.root.bind(f"<KeyPress-{key}>",
-                           lambda e, c=ch: self.choose(c))
+            shortcut(key, lambda c=ch: self.choose(c))
+        for key in ("Delete", "BackSpace"):
+            shortcut(key, self.delete_selection)
+        shortcut("Escape", self.deselect)
         for key in ("e", "E"):
-            self.root.bind(f"<KeyPress-{key}>", lambda e: self.toggle_eraser())
+            shortcut(key, self.toggle_eraser)
         self.root.protocol("WM_DELETE_WINDOW", self.quit)
 
     # ---- brush
@@ -683,6 +849,7 @@ class Editor:
     def show_section(self, index, keep_view=False):
         self.current = index
         self.stroke = None
+        self.selection = set()
         names = ["Main map" if s.number is None else f"Sublevel {s.number}"
                  for s in self.sections]
         self.map_box["values"] = names
@@ -692,8 +859,8 @@ class Editor:
         if not keep_view:  # start at the bottom left, where the ground is
             self.root.update_idletasks()
             self.refresh_now()
-            self.canvas.xview_moveto(0)
-            self.canvas.yview_moveto(1)
+            self.look_at(0, max(0, self.section.rows * TILE * self.zoom
+                                - self.canvas.winfo_height()))
             self.refresh()
 
     def add_sublevel(self):
@@ -749,6 +916,7 @@ class Editor:
         self.remember()
         grid = [(row + ["."] * width)[:width] for row in kept]
         s.grid = [["."] * width for _ in range(height - len(grid))] + grid
+        self.selection = set()
         self.refresh()
 
     # ---- view
@@ -764,27 +932,52 @@ class Editor:
 
     def refresh_now(self):
         self.pending = False
-        s, zoom, canvas = self.section, self.zoom.get(), self.canvas
+        s, zoom, canvas = self.section, self.zoom, self.canvas
         size = TILE * zoom
-        canvas.configure(scrollregion=(0, 0, s.width * size, s.rows * size))
+        self.set_region()
+        chosen = self.selection
+        if self.stroke and self.stroke[0] == "move":
+            dx, dy = self.move_offset()
+            if dx or dy:
+                s = Section(s.number, self.moved_grid(dx, dy))
+                chosen = {(x + dx, y + dy) for x, y in chosen}
         self.renderer.update(s)
-        left = max(0, int(canvas.canvasx(0)))
-        top = max(0, int(canvas.canvasy(0)))
-        x0, y0 = left // zoom, top // zoom
-        x1 = min(s.width * TILE, (left + canvas.winfo_width()) // zoom + 1)
-        y1 = min(s.rows * TILE, (top + canvas.winfo_height()) // zoom + 1)
+        left, top = canvas.canvasx(0), canvas.canvasy(0)
+        # the part of the map in sight, in art pixels
+        x0, y0 = max(0, int(left // zoom)), max(0, int(top // zoom))
+        x1 = min(s.width * TILE, int((left + canvas.winfo_width()) // zoom) + 1)
+        y1 = min(s.rows * TILE, int((top + canvas.winfo_height()) // zoom) + 1)
         canvas.delete("all")
-        if x1 <= x0 or y1 <= y0:
-            return
-        view = self.renderer.view(s, x0, y0, x1, y1)
-        view = view.resize((view.width * zoom, view.height * zoom), Image.NEAREST)
-        self.photo = ImageTk.PhotoImage(view)
-        canvas.create_image(x0 * zoom, y0 * zoom, image=self.photo, anchor="nw")
-        if self.show_grid.get():
-            for x in range(x0 // TILE * size, x1 * zoom + 1, size):
-                canvas.create_line(x, y0 * zoom, x, y1 * zoom, fill="#4a6a80", stipple="gray50")
-            for y in range(y0 // TILE * size, y1 * zoom + 1, size):
-                canvas.create_line(x0 * zoom, y, x1 * zoom, y, fill="#4a6a80", stipple="gray50")
+        if x1 > x0 and y1 > y0:
+            view = self.renderer.view(s, x0, y0, x1, y1)
+            view = view.resize((max(1, round(x1 * zoom) - round(x0 * zoom)),
+                                max(1, round(y1 * zoom) - round(y0 * zoom))),
+                               Image.NEAREST)
+            self.photo = ImageTk.PhotoImage(view)
+            canvas.create_image(round(x0 * zoom), round(y0 * zoom),
+                                image=self.photo, anchor="nw")
+            if self.show_grid.get():
+                for col in range(x0 // TILE, x1 // TILE + 1):
+                    canvas.create_line(col * size, y0 * zoom, col * size,
+                                       y1 * zoom, fill="#4a6a80",
+                                       stipple="gray50")
+                for row in range(y0 // TILE, y1 // TILE + 1):
+                    canvas.create_line(x0 * zoom, row * size, x1 * zoom,
+                                       row * size, fill="#4a6a80",
+                                       stipple="gray50")
+        # the map's edge, as the view can go past it
+        canvas.create_rectangle(0, 0, s.width * size, s.rows * size,
+                                outline="#888888")
+        for x, y in chosen:
+            canvas.create_rectangle(x * size, y * size, (x + 1) * size - 1,
+                                    (y + 1) * size - 1, outline="#ffe000",
+                                    width=2)
+        if self.stroke and (self.stroke[0] == "select" or self.stroke[3]):
+            (ax, ay), (bx, by) = self.stroke[1], self.stroke[2]
+            canvas.create_rectangle(
+                min(ax, bx) * size, min(ay, by) * size,
+                (max(ax, bx) + 1) * size, (max(ay, by) + 1) * size,
+                outline="white", width=2)
         self.update_title()
 
     def scroll_x(self, *args):
@@ -795,25 +988,58 @@ class Editor:
         self.canvas.yview(*args)
         self.refresh()
 
-    def wheel_zoom(self, event):
-        index = ZOOMS.index(self.zoom.get()) + (1 if event.delta > 0 else -1)
-        if not 0 <= index < len(ZOOMS):
+    def margins(self):
+        """How far the view may go past each side of the map: until only a
+        strip of it is left in sight."""
+        return (max(0, self.canvas.winfo_width() - 64),
+                max(0, self.canvas.winfo_height() - 64))
+
+    def set_region(self):
+        w = self.section.width * TILE * self.zoom
+        h = self.section.rows * TILE * self.zoom
+        mx, my = self.margins()
+        self.canvas.configure(scrollregion=(-mx, -my, w + mx, h + my))
+
+    def look_at(self, left, top):
+        """Scroll so that this canvas point is at the top left of the view."""
+        self.set_region()
+        x0, y0, x1, y1 = (float(v) for v in
+                          str(self.canvas.cget("scrollregion")).split())
+        self.canvas.xview_moveto((left - x0) / (x1 - x0))
+        self.canvas.yview_moveto((top - y0) / (y1 - y0))
+
+    def set_zoom(self, zoom, at=None):
+        """Change the zoom, keeping the map point at view position `at` (the
+        middle if not given) where it is."""
+        zoom = round(min(ZOOM_MAX, max(ZOOM_MIN, zoom)), 2)
+        self.zoom_text.set(f"{zoom:g}")
+        if zoom == self.zoom:
             return
-        old, new = self.zoom.get(), ZOOMS[index]
-        # keep the spot under the mouse where it is
-        x = self.canvas.canvasx(event.x) / old
-        y = self.canvas.canvasy(event.y) / old
-        self.zoom.set(new)
-        w, h = self.section.width * TILE * new, self.section.rows * TILE * new
-        self.canvas.configure(scrollregion=(0, 0, w, h))
-        self.canvas.xview_moveto(max(0, x * new - event.x) / w)
-        self.canvas.yview_moveto(max(0, y * new - event.y) / h)
+        ax, ay = at or (self.canvas.winfo_width() / 2,
+                        self.canvas.winfo_height() / 2)
+        x = self.canvas.canvasx(ax) / self.zoom
+        y = self.canvas.canvasy(ay) / self.zoom
+        self.zoom = zoom
+        self.look_at(x * zoom - ax, y * zoom - ay)
         self.refresh()
+
+    def typed_zoom(self, focus=True):
+        try:
+            zoom = float(self.zoom_text.get().strip().rstrip("xX"))
+        except ValueError:
+            zoom = self.zoom
+        self.set_zoom(zoom if zoom == zoom else self.zoom)  # not NaN
+        if focus:  # so the block keys work again
+            self.canvas.focus_set()
+
+    def wheel_zoom(self, event):
+        step = ZOOM_STEP if event.delta > 0 else -ZOOM_STEP
+        self.set_zoom(self.zoom + step, (event.x, event.y))
 
     # ---- painting
 
     def cell_at(self, event, clamp=False):
-        size = TILE * self.zoom.get()
+        size = TILE * self.zoom
         x = int(self.canvas.canvasx(event.x) // size)
         y = int(self.canvas.canvasy(event.y) // size)
         s = self.section
@@ -821,9 +1047,7 @@ class Editor:
             return min(max(x, 0), s.width - 1), min(max(y, 0), s.rows - 1)
         return (x, y) if 0 <= x < s.width and 0 <= y < s.rows else None
 
-    def brush_for(self, button):
-        if button == 3:
-            return "."
+    def brush_for(self):
         return self.spot.get() if self.brush.get() == "spot" else self.brush.get()
 
     def put(self, cell, ch):
@@ -832,7 +1056,23 @@ class Editor:
         if ch == "S":  # there is only one start per map
             for row in grid:
                 row[:] = ["." if c == "S" else c for c in row]
+        # an egg, coin or throwable placed on a mystery box goes inside it
+        if (ch in levels.MYSTERY_OF
+                and grid[y][x] in tuple("M" + levels.MYSTERY)):
+            ch = levels.MYSTERY_OF[ch]
+        # chains only go on wood, locks beside a chain (not on wood), and a
+        # key only on a raccoon
+        if ch == "x" and grid[y][x] not in tuple(WOOD):
+            return
+        if ch == "l" and (grid[y][x] in tuple(WOOD) or not any(
+                0 <= j < len(grid) and 0 <= i < len(grid[0]) and grid[j][i] == "x"
+                for i, j in ((x - 1, y), (x + 1, y), (x, y - 1), (x, y + 1)))):
+            return
+        if ch == "K" and grid[y][x] not in ("w", "K"):
+            return
         grid[y][x] = ch
+
+    # The left button paints, or drags the selection; the right one selects.
 
     def press(self, event, button):
         # so arrow keys pick blocks again after using a drop-down list
@@ -840,50 +1080,99 @@ class Editor:
         cell = self.cell_at(event)
         if cell is None or self.stroke:
             return
-        self.remember()
-        rect = bool(event.state & 0x0001)  # Shift held: fill a rectangle
-        self.stroke = (button, cell, cell, rect)
-        if not rect:
-            self.put(cell, self.brush_for(button))
-            self.refresh()
+        if button == 3:
+            if not event.state & 0x0004:  # without Ctrl: start over
+                self.selection = set()
+            self.stroke = ("select", cell, cell, False)
+        elif cell in self.selection:
+            self.stroke = ("move", cell, cell, False)
+        elif self.selection:  # a click elsewhere only deselects
+            self.selection = set()
+        else:
+            self.remember()
+            rect = bool(event.state & 0x0001)  # Shift held: fill a rectangle
+            self.stroke = ("paint", cell, cell, rect)
+            if not rect:
+                self.put(cell, self.brush_for())
+        self.refresh()
 
     def drag(self, event):
         if not self.stroke:
             return
-        button, start, last, rect = self.stroke
+        what, start, last, rect = self.stroke
         cell = self.cell_at(event, clamp=True)
         self.describe(cell)
         if cell == last:
             return
-        self.stroke = (button, start, cell, rect)
-        if rect:
-            size = TILE * self.zoom.get()
-            self.refresh_now()
-            self.canvas.create_rectangle(
-                min(start[0], cell[0]) * size, min(start[1], cell[1]) * size,
-                (max(start[0], cell[0]) + 1) * size,
-                (max(start[1], cell[1]) + 1) * size, outline="white", width=2)
-            return
-        steps = max(abs(cell[0] - last[0]), abs(cell[1] - last[1]))
-        for i in range(1, steps + 1):  # no gaps when the mouse moves fast
-            self.put((round(last[0] + (cell[0] - last[0]) * i / steps),
-                      round(last[1] + (cell[1] - last[1]) * i / steps)),
-                     self.brush_for(button))
+        self.stroke = (what, start, cell, rect)
+        if what == "paint" and not rect:
+            steps = max(abs(cell[0] - last[0]), abs(cell[1] - last[1]))
+            for i in range(1, steps + 1):  # no gaps when the mouse moves fast
+                self.put((round(last[0] + (cell[0] - last[0]) * i / steps),
+                          round(last[1] + (cell[1] - last[1]) * i / steps)),
+                         self.brush_for())
         self.refresh()
 
     def release(self, event):
         if not self.stroke:
             return
-        button, start, last, rect = self.stroke
+        what, start, last, rect = self.stroke
+        area = [(x, y)
+                for y in range(min(start[1], last[1]), max(start[1], last[1]) + 1)
+                for x in range(min(start[0], last[0]), max(start[0], last[0]) + 1)]
+        if what == "select":
+            self.selection |= {(x, y) for x, y in area
+                               if self.section.grid[y][x] != "."}
+        elif what == "move":
+            dx, dy = self.move_offset()
+            if dx or dy:
+                self.remember()
+                self.section.grid = self.moved_grid(dx, dy)
+                self.selection = {(x + dx, y + dy) for x, y in self.selection}
+        else:
+            if rect:
+                ch = self.brush_for()
+                for cell in area:
+                    self.put(cell, ch)
+            if self.undo_stack and self.undo_stack[-1] == self.snapshot():
+                self.undo_stack.pop()  # nothing changed
         self.stroke = None
-        if rect:
-            ch = self.brush_for(button)
-            for y in range(min(start[1], last[1]), max(start[1], last[1]) + 1):
-                for x in range(min(start[0], last[0]), max(start[0], last[0]) + 1):
-                    self.put((x, y), ch)
-        if self.undo_stack and self.undo_stack[-1] == self.snapshot():
-            self.undo_stack.pop()  # nothing changed
         self.refresh()
+
+    # ---- selection
+
+    def move_offset(self):
+        """How far the selection has been dragged, kept inside the map."""
+        _, start, last, _ = self.stroke
+        s = self.section
+        xs = [x for x, _ in self.selection]
+        ys = [y for _, y in self.selection]
+        dx = min(max(last[0] - start[0], -min(xs)), s.width - 1 - max(xs))
+        dy = min(max(last[1] - start[1], -min(ys)), s.rows - 1 - max(ys))
+        return dx, dy
+
+    def moved_grid(self, dx, dy):
+        old = self.section.grid
+        grid = [row[:] for row in old]
+        for x, y in self.selection:
+            grid[y][x] = "."
+        for x, y in self.selection:
+            grid[y + dy][x + dx] = old[y][x]
+        return grid
+
+    def delete_selection(self):
+        if not self.selection or self.stroke:
+            return
+        self.remember()
+        for x, y in self.selection:
+            self.section.grid[y][x] = "."
+        self.selection = set()
+        self.refresh()
+
+    def deselect(self):
+        if not self.stroke:
+            self.selection = set()
+            self.refresh()
 
     def pick(self, event):
         cell = self.cell_at(event)
@@ -900,14 +1189,16 @@ class Editor:
         self.describe(self.cell_at(event))
 
     def describe(self, cell):
-        help_text = ("Left: place   Right: erase   Shift+drag: fill area   "
-                     "Middle: pick   Wheel: scroll (Shift: sideways, Ctrl: zoom)   "
-                     "E: eraser   1-5: grass, dirt, box, mystery, coin")
+        help_text = ("Left: place   Right-drag: select (Ctrl adds), then drag "
+                     "to move, Del removes   Shift+drag: fill   Middle: pick   "
+                     "E: eraser   Wheel: scroll (Shift: sideways, Ctrl: zoom)")
         if cell is None:
             self.status.set(help_text)
             return
         ch = self.section.grid[cell[1]][cell[0]]
         name = "air" if ch == "." else NAMES.get(ch, f"unknown {ch!r}")
+        if ch.isdigit() and cell[1] == self.section.rows - 1:
+            name = f"Safe pit to sublevel {ch}"
         self.status.set(f"Column {cell[0] + 1}, row {self.section.rows - cell[1]} "
                         f"from the bottom: {name}      |      {help_text}")
 

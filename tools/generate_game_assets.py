@@ -157,6 +157,8 @@ ASSETS: list[tuple[str, Path, str, float]] = [
     ("super/blue_egg.rgb565", SUPER_ART / "BlueEgg.png", "rgb565", 1.0),
     ("super/rat.rgb565", SUPER_ART / "Rat.png", "rgb565", 1.0),
     ("super/fox.rgb565", SUPER_ART / "Fox.png", "rgb565", 1.0),
+    ("super/fox_pounce.rgb565", SUPER_ART / "FoxPounce.png",
+     "rgb565", 1.0),
     ("super/nest.rgb565", SUPER_ART / "Nest.png", "rgb565", 1.0),
     ("super/egg_cracking.rgb565", SUPER_ART / "CrackingEgg.png",
      "rgb565", 1.0),
@@ -251,6 +253,63 @@ FROG_SPRITES = [
 ]
 
 
+# MagiCcoon, the magic raccoon, its staff glow and the ring it fires, also
+# at their own sizes.
+MAGE_SPRITES = [
+    ("super/mage.rgb565", SUPER_ART / "MagiCcoon.png", (25, 25)),
+    ("super/mage_fire.rgb565", SUPER_ART / "MagiCcoonFire.png", (36, 25)),
+    ("super/mage_blast.rgb565", SUPER_ART / "RedMagicBlast.png", (13, 14)),
+    ("super/mage_ring.rgb565", SUPER_ART / "MagicRingProjectile.png", (8, 12)),
+    # The cosmic owl of Flashy Dash.
+    ("super/cosmic_owl_up.rgb565", SUPER_ART / "CosmicOwlWingsUp.png",
+     (53, 39)),
+    ("super/cosmic_owl_down.rgb565", SUPER_ART / "CosmicOwlWingsDown.png",
+     (53, 39)),
+    # The pocket watch powerup.
+    ("super/pocket_watch.rgb565", SUPER_ART / "PocketWatch.png", (15, 17)),
+    # Wood, the chains on it, their lock and its key.
+    ("super/wood.rgb565", SUPER_ART / "WoodTile.png", (16, 16)),
+    ("super/chain.rgb565", SUPER_ART / "Chain.png", (16, 9)),
+    ("super/lock.rgb565", SUPER_ART / "Lock.png", (16, 25)),
+    ("super/key.rgb565", SUPER_ART / "Key.png", (25, 16)),
+    ("super/safe_pit.rgb565", SUPER_ART / "SafePit.png", (16, 16)),
+]
+
+
+# The logo on the boot screen. It is drawn at its final size.
+BOOT_LOGO = ROOT / "assets" / "falcon_logo_small.png"
+
+
+def boot_logo() -> tuple[int, int, bytes]:
+    """The PNG's color is tinted, so the mark is rebuilt as white using alpha
+    as coverage: solid parts snap to white, softer edges stay neutral gray on
+    the black splash."""
+    image = Image.open(BOOT_LOGO).convert("RGBA")
+    pixels = bytearray()
+    for y in range(image.height):
+        for x in range(image.width):
+            alpha = image.getpixel((x, y))[3]
+            level = 255 if alpha >= 200 else alpha * 255 // 200
+            pixels.extend(struct.pack("<H", rgb565(level, level, level)))
+    return image.width, image.height, bytes(pixels)
+
+
+def building_mask() -> tuple[int, int, bytes]:
+    """One bit per pixel (MSB first), set where the Frey building covers the
+    Flappy Falcon sky, down to the last row that shows any sky."""
+    building = Image.open(ART / "FreyDrawingBackground.png").convert("RGBA")
+    alpha = building.getchannel("A")
+    width = building.width
+    rows = 1 + max(y for y in range(building.height) for x in range(width)
+                   if alpha.getpixel((x, y)) < 128)
+    mask = bytearray(rows * width // 8)
+    for y in range(rows):
+        for x in range(width):
+            if alpha.getpixel((x, y)) >= 128:
+                mask[y * (width // 8) + x // 8] |= 0x80 >> (x % 8)
+    return width, rows, bytes(mask)
+
+
 def sky_rle() -> tuple[int, int, bytes]:
     """RGB332 sky, run-length encoded the way the game unpacks it."""
     image = Image.open(SUPER_ART / "Sky.png").convert("RGB")
@@ -308,6 +367,18 @@ def main() -> None:
         total += len(data)
         print(f"{relative}: {width}x{height}, {len(data)} bytes")
 
+    mask_w, mask_h, mask = building_mask()
+    mask_path = OUT / "flappy" / "building_mask.bit1"
+    mask_path.parent.mkdir(parents=True, exist_ok=True)
+    mask_path.write_bytes(mask)
+    mask_digest = hashlib.sha256(mask).hexdigest()
+    manifest.append(
+        f"flappy/building_mask.bit1|{mask_w}|{mask_h}|bit1|{len(mask)}|{mask_digest}"
+    )
+    written.add("flappy/building_mask.bit1")
+    total += len(mask)
+    print(f"flappy/building_mask.bit1: {mask_w}x{mask_h}, {len(mask)} bytes")
+
     sky_w, sky_h, sky = sky_rle()
     sky_path = OUT / "super" / "sky.rle"
     sky_path.write_bytes(sky)
@@ -362,7 +433,7 @@ def main() -> None:
         total += len(data)
         print(f"{relative}: {width}x{height}, {len(data)} bytes")
 
-    for relative, source, size in FROG_SPRITES:
+    for relative, source, size in FROG_SPRITES + MAGE_SPRITES:
         width, height, data = convert_rgb565(source)
         if (width, height) != size:
             raise ValueError(f"{source.name} must be {size[0]}x{size[1]}")
@@ -376,6 +447,17 @@ def main() -> None:
         written.add(relative)
         total += len(data)
         print(f"{relative}: {width}x{height}, {len(data)} bytes")
+
+    width, height, data = boot_logo()
+    output = OUT / "boot" / "falcon_logo.rgb565"
+    output.parent.mkdir(parents=True, exist_ok=True)
+    output.write_bytes(data)
+    digest = hashlib.sha256(data).hexdigest()
+    manifest.append(f"boot/falcon_logo.rgb565|{width}|{height}|rgb565|"
+                    f"{len(data)}|{digest}")
+    written.add("boot/falcon_logo.rgb565")
+    total += len(data)
+    print(f"boot/falcon_logo.rgb565: {width}x{height}, {len(data)} bytes")
 
     # Keep assets this script does not generate, such as the desk logo.
     if (OUT / "manifest.txt").exists():

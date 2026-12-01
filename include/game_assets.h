@@ -30,6 +30,7 @@ struct FlappyAssets {
   GameAssetImage pipeBody;
   GameAssetImage pipeCap;
   GameAssetImage background;
+  GameAssetImage buildingMask;
 
   void release();
 };
@@ -52,6 +53,7 @@ struct SuperFlashyAssets {
   GameAssetImage greenEgg;
   GameAssetImage rat;
   GameAssetImage fox;
+  GameAssetImage foxPounce;
   GameAssetImage nest;
   GameAssetImage eggCracking;
   GameAssetImage eggOpen;
@@ -81,6 +83,16 @@ struct SuperFlashyAssets {
   GameAssetImage frog;
   GameAssetImage frogPuffed;
   GameAssetImage frogLeaping;
+  GameAssetImage mage;
+  GameAssetImage mageFire;
+  GameAssetImage mageBlast;
+  GameAssetImage mageRing;
+  GameAssetImage pocketWatch;
+  GameAssetImage wood;
+  GameAssetImage chain;
+  GameAssetImage lock;
+  GameAssetImage key;
+  GameAssetImage safePit;
   GameAssetImage sky;
 
   void release();
@@ -117,6 +129,9 @@ bool ensureGameAssets(TFT_eSPI& display);
 bool loadFlappyAssets(FlappyAssets& assets, bool night = false,
                       bool withBackground = true);
 // One cached file. width and height of 0 accept the manifest's size.
+// The boot screen's logo, from file storage. False if it has not been
+// downloaded yet.
+bool loadBootLogo(GameAssetImage& logo);
 bool loadGameAssetImage(const char* path, const char* format,
                         GameAssetImage& image);
 // Swap only the background of loaded assets, reusing its memory.

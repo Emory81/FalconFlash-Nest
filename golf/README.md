@@ -18,8 +18,8 @@ length, one character per 16 px tile (the screen is 20 tiles wide).
 | `FF` | the hole, two tiles wide, set into the ground (one) |
 
 All of `X`, `H`, `B` and `C` are solid. The egg bounces off the sides of the
-map and its top; falling off the bottom puts it back where it last came to
-rest, and the flaps still count.
+map and its top; falling off the bottom starts the hole over, with the flap
+count back at zero.
 
 The ball is `include/art/Flashy Golf/GolfEggUp.png`, switching to
 `GolfEggDown.png` for a moment on each flap. Both are 20 x 16 with the egg in the middle 14 pixels (only the egg

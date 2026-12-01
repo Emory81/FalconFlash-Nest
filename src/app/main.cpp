@@ -12,7 +12,6 @@
 #include "app/desk_mode.h"
 #include "device_config.h"
 #include "display/display_config.h"
-#include "display/falcon_logo.h"
 #include "game_assets.h"
 #include "games/game_menu.h"
 #include "input/button_input.h"
@@ -23,6 +22,7 @@ namespace {
 constexpr uint8_t BACKLIGHT_PIN = 21;
 constexpr uint8_t BUTTON_WAKE_PIN = 35;
 constexpr int16_t LOGO_TEXT_GAP = 4;
+constexpr int16_t SPLASH_LOGO_SIZE = 140;  // the logo's height
 constexpr uint32_t DEMO_HOLD_MS = 1000;
 constexpr uint32_t COUNTDOWN_DURATION_MS = 15000;
 constexpr uint32_t TIMER_HOLD_ACTION_MS = 2000;
@@ -105,20 +105,27 @@ void drawSplashScreen() {
   tft.setTextFont(1);
   tft.setTextSize(2);
   const int16_t textHeight = tft.fontHeight();
-  const int16_t blockHeight = FALCON_LOGO_HEIGHT + LOGO_TEXT_GAP + textHeight;
-
-  const int16_t logoX = (screenW - FALCON_LOGO_WIDTH) / 2;
+  // The logo is in file storage. Until it has been downloaded, the name
+  // below stands alone.
+  GameAssetImage logo;
+  const bool haveLogo = loadBootLogo(logo);
+  const int16_t blockHeight = SPLASH_LOGO_SIZE + LOGO_TEXT_GAP + textHeight;
   const int16_t logoY = (screenH - blockHeight) / 2;
-  const bool oldSwap = tft.getSwapBytes();
-  tft.setSwapBytes(true);
-  tft.pushImage(logoX, logoY, FALCON_LOGO_WIDTH, FALCON_LOGO_HEIGHT, falconLogo);
-  tft.setSwapBytes(oldSwap);
+  if (haveLogo) {
+    const bool oldSwap = tft.getSwapBytes();
+    tft.setSwapBytes(true);
+    tft.pushImage((screenW - logo.width) / 2, logoY, logo.width, logo.height,
+                  logo.pixels());
+    tft.setSwapBytes(oldSwap);
+    logo.release();
+  }
 
   tft.setTextColor(TFT_WHITE, TFT_BLACK);
   tft.setTextDatum(MC_DATUM);
   tft.drawString(
       "FalconFlash.co", screenW / 2,
-      logoY + FALCON_LOGO_HEIGHT + LOGO_TEXT_GAP + textHeight / 2);
+      haveLogo ? logoY + SPLASH_LOGO_SIZE + LOGO_TEXT_GAP + textHeight / 2
+               : screenH / 2);
 }
 
 String pickupLocationSummary(uint8_t pickupLocationMask) {

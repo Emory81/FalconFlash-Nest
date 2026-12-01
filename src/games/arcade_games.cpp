@@ -23,7 +23,7 @@
 //   Checkers, Chess:      as Tic Tac Toe (hold BTN1: pick up / move)
 //   Rock Paper Scissors:  BTN1 rock, BTN2 paper, BTN3 scissors, BTN4 day/night
 //   Brick Breaker:        BTN1 left, BTN4 right, BTN3 launch
-//   Runner:               BTN3 jump, hold BTN2 to duck, BTN1/4 edge back and
+//   Flashy Dash:          BTN3 jump, hold BTN2 to duck, BTN1/4 edge back and
 //                         forth a little
 //   Pong:                 BTN1 up, BTN2 down, BTN3 serve
 //   Flashy Golf:          BTN1 flap left, BTN4 flap right, BTN2 restart,
@@ -393,7 +393,7 @@ constexpr int16_t PADDLE_W = 48;
 constexpr int16_t PADDLE_Y = 224;
 constexpr float PADDLE_SPEED = 10.0f;
 
-// ---- Runner -----------------------------------------------------------------
+// ---- Flashy Dash ------------------------------------------------------------
 constexpr int16_t GROUND_Y = 200;
 constexpr int16_t RUNNER_X = 36;        // where the bird starts
 constexpr float RUNNER_REACH = 18.0f;   // how far it can edge from there
@@ -403,6 +403,33 @@ constexpr float RUNNER_GRAVITY = 0.7f;
 constexpr float RUNNER_START_SPEED = 4.0f;  // px per frame
 constexpr float RUNNER_TOP_SPEED = 11.0f;
 constexpr float RUNNER_SPEED_UP = 0.006f;   // added every frame
+// Glow frogs hop all the time: jump them while low, or duck under them while
+// high.
+constexpr int16_t DASH_FROG_W = 22;
+constexpr int16_t DASH_FROG_H = 20;
+constexpr float DASH_FROG_LIFT = 30.0f;  // top of the hop
+constexpr uint8_t DASH_FROG_TICKS = 32;  // one hop
+// The cosmic owl swoops too low to jump comfortably: duck under it.
+constexpr int16_t DASH_OWL_W = 53;  // super/cosmic_owl_*.rgb565
+constexpr int16_t DASH_OWL_H = 39;
+// The MagiCcoon comes along the ground and, once, fires three rings low and
+// level at the bird: jump them, and then the raccoon.
+constexpr int16_t DASH_MAGE_W = 20;  // body; the art overhangs it
+constexpr int16_t DASH_MAGE_H = 23;
+constexpr float DASH_MAGE_FIRE_X = 280.0f;  // starts its burst here
+constexpr float DASH_RING_SPEED = 5.25f;    // on top of the ground's own
+constexpr int16_t DASH_RING_Y = GROUND_Y - 8;  // its middle
+constexpr uint8_t DASH_CHARGE_TICKS = 5;  // the glow loads in
+constexpr uint8_t DASH_RINGS = 3;
+constexpr uint8_t DASH_RING_GAP = 2;
+constexpr uint8_t DASH_BURST_TICKS =  // the firing pose is held
+    DASH_CHARGE_TICKS + (DASH_RINGS - 1) * DASH_RING_GAP + 3;
+constexpr uint8_t DASH_MAX_RINGS = 9;
+
+struct Ring {
+  bool active;
+  float x;  // middle
+};
 
 struct Obstacle {
   bool active;
@@ -411,7 +438,24 @@ struct Obstacle {
   int16_t w;
   int16_t h;
   bool red;  // red gorillas, for variety
+  bool frog;
+  uint8_t age;  // frames into the frog's hop, or into the raccoon's burst
+  bool owl;     // a flying one that is the cosmic owl
+  bool mage;
 };
+
+// The glow in front of the raccoon's staff, loading in from the staff outward.
+void drawStaffGlow(TFT_eSPI& d, int16_t x, int16_t y, uint8_t age) {
+  if (sfbMageBlast == nullptr) return;
+  const int16_t w = sfbMageBlastWidth;
+  const int16_t shown = min<int>(w, (age + 1) * w / DASH_CHARGE_TICKS);
+  for (int16_t row = 0; row < sfbMageBlastHeight; ++row) {
+    for (int16_t col = w - shown; col < w; ++col) {
+      const uint16_t c = sfbMageBlast[row * w + col];
+      if (c != SFB_TRANSPARENT) d.drawPixel(x + col, y + row, c);
+    }
+  }
+}
 
 // A w x h sprite with its top-left at (x, y), stretched to destW x destH.
 void drawArt(TFT_eSPI& d, int16_t x, int16_t y, int16_t w, int16_t h,
@@ -501,6 +545,12 @@ void drawSpunEgg(TFT_eSPI& d, float cx, float cy, float angle) {
 
 // Red gorillas shuffle from side to side as they come: how far from o.x one is
 // right now. The others stay put.
+float frogLift(const Obstacle& o) {
+  if (!o.frog) return 0.0f;
+  const float u = o.age / static_cast<float>(DASH_FROG_TICKS);
+  return 4.0f * DASH_FROG_LIFT * u * (1.0f - u);
+}
+
 float sway(const Obstacle& o) {
   return o.red && !o.flying ? 14.0f * sinf(o.x / 24.0f) : 0.0f;
 }
@@ -1534,8 +1584,17 @@ void runRunner(TFT_eSPI& display) {
     sprites.sky.release();
     session.reserveBuffer();
   }
+  GameAssetImage owlUp;
+  GameAssetImage owlDown;
+  if (!loadGameAssetImage("super/cosmic_owl_up.rgb565", "rgb565", owlUp) ||
+      !loadGameAssetImage("super/cosmic_owl_down.rgb565", "rgb565", owlDown)) {
+    owlUp.release();  // the run still works, with falcons for owls
+    owlDown.release();
+  }
+  const bool haveOwl = owlUp.data != nullptr && owlDown.data != nullptr;
   bindSuperFlashyArt(sprites);
   uint32_t best = loadRunnerBest();
+  Ring rings[DASH_MAX_RINGS] = {};
   float x = RUNNER_X;
   Obstacle obstacles[4] = {};
   float y = GROUND_Y, vy = 0;
@@ -1557,6 +1616,7 @@ void runRunner(TFT_eSPI& display) {
     if (over) {
       if (in.pressed == Button::Button3) {
         for (auto& o : obstacles) o.active = false;
+        for (auto& r : rings) r.active = false;
         y = GROUND_Y;
         vy = 0;
         speed = RUNNER_START_SPEED;
@@ -1590,13 +1650,32 @@ void runRunner(TFT_eSPI& display) {
           if (o.active) continue;
           const bool flying = distance > 1500 && random(4) == 0;
           // A swooping falcon, or one or two gorillas (sometimes red ones).
-          const bool pair = !flying && distance > 800 && random(3) == 0;
-          o = {true, flying, static_cast<float>(W),
-               static_cast<int16_t>(flying ? 28
-                                           : sfbGorillaWidth * (pair ? 2 : 1)),
-               static_cast<int16_t>(flying ? 20 : sfbGorillaHeight),
-               random(3) == 0};
-          nextGap = speed * 30 + 60 + random(100);
+          const bool frog = !flying && distance > 300 && random(4) == 0;
+          const bool pair =
+              !flying && !frog && distance > 800 && random(3) == 0;
+          const bool owl =
+              haveOwl && !frog && distance > 600 && random(6) == 0;
+          const bool mage =
+              !owl && !flying && !frog && distance > 1000 && random(5) == 0;
+          // The raccoon starts farther back, so that whatever is ahead of it
+          // is past the bird before its rings arrive.
+          const float lead = mage ? speed * 20 : 0.0f;
+          o = {true, flying || owl, static_cast<float>(W) + lead,
+               static_cast<int16_t>(
+                   owl      ? DASH_OWL_W
+                   : mage   ? DASH_MAGE_W
+                   : frog   ? DASH_FROG_W
+                   : flying ? 28
+                            : sfbGorillaWidth * (pair ? 2 : 1)),
+               static_cast<int16_t>(owl      ? DASH_OWL_H
+                                    : mage   ? DASH_MAGE_H
+                                    : frog   ? DASH_FROG_H
+                                    : flying ? 20
+                                             : sfbGorillaHeight),
+               !frog && !owl && !mage && random(3) == 0, frog,
+               static_cast<uint8_t>(frog ? random(DASH_FROG_TICKS) : 0), owl,
+               mage};
+          nextGap = speed * 30 + 60 + random(100) + lead;
           break;
         }
       }
@@ -1606,18 +1685,47 @@ void runRunner(TFT_eSPI& display) {
         if (!o.active) continue;
         o.x -= speed;
         if (o.x + o.w < 0) o.active = false;
-        const float bottom = o.flying ? GROUND_Y - FLY_HEIGHT : GROUND_Y;
+        if (o.frog) o.age = (o.age + 1) % DASH_FROG_TICKS;
+        // age counts 1.. through the one burst, and stops past its end.
+        if (o.mage && o.x <= DASH_MAGE_FIRE_X && o.age <= DASH_BURST_TICKS) {
+          const int since = o.age - DASH_CHARGE_TICKS;
+          if (since >= 0 && since % DASH_RING_GAP == 0 &&
+              since / DASH_RING_GAP < DASH_RINGS) {
+            for (auto& r : rings) {
+              if (r.active) continue;
+              r = {true, o.x - 12};
+              audioPlayTone(1244, 30);
+              break;
+            }
+          }
+          ++o.age;
+        }
+        const float bottom =
+            o.flying ? GROUND_Y - FLY_HEIGHT : GROUND_Y - frogLift(o);
         // A few pixels of grace around the enemies' pictures.
         const float at = o.x + sway(o);
         if (at + 3 < x + 24 && at + o.w - 3 > x + 8 &&
             top < bottom - 1 && y > bottom - o.h + 3) {
           over = true;
-          if (distance / 10 > best) {  // only write when it is beaten
-            best = distance / 10;
-            saveRunnerBest(best);
-          }
-          audioPlayTone(160, 300);
         }
+      }
+      for (auto& r : rings) {
+        if (!r.active) continue;
+        const float before = r.x;
+        r.x -= speed + DASH_RING_SPEED;
+        if (r.x < -8) r.active = false;
+        // Everywhere it passed this frame, so a fast one cannot skip the bird.
+        if (r.x - 3 < x + 24 && before + 3 > x + 8 && top < DASH_RING_Y + 5 &&
+            y > DASH_RING_Y - 5) {
+          over = true;
+        }
+      }
+      if (over) {
+        if (distance / 10 > best) {  // only write when it is beaten
+          best = distance / 10;
+          saveRunnerBest(best);
+        }
+        audioPlayTone(160, 300);
       }
     }
 
@@ -1638,7 +1746,30 @@ void runRunner(TFT_eSPI& display) {
       for (const auto& o : obstacles) {
         if (!o.active) continue;
         const int16_t ox = static_cast<int16_t>(o.x + sway(o));
-        if (o.flying) {  // facing the bird it is flying at
+        if (o.owl) {
+          const GameAssetImage& wings =
+              (static_cast<int32_t>(distance) / 48) % 2 ? owlDown : owlUp;
+          drawArt(d, ox, GROUND_Y - FLY_HEIGHT - DASH_OWL_H, DASH_OWL_W,
+                  DASH_OWL_H, wings.pixels());
+        } else if (o.mage) {  // the art faces left, the staff arm out in front
+          const bool firing = o.age > 0 && o.age <= DASH_BURST_TICKS;
+          const int16_t w = firing ? sfbMageFireWidth : sfbMageWidth;
+          const int16_t left = ox - 2 - (w - sfbMageWidth);
+          drawArt(d, left, GROUND_Y - sfbMageHeight, w, sfbMageHeight,
+                  firing ? sfbMageFire : sfbMage);
+          if (firing) {
+            drawStaffGlow(d, left - sfbMageBlastWidth + 2, GROUND_Y - 21,
+                          o.age - 1);
+          }
+        } else if (o.frog) {  // the art faces left, at the bird
+          const int16_t feet = GROUND_Y - static_cast<int16_t>(frogLift(o));
+          if (feet < GROUND_Y - 4) {
+            drawArt(d, ox - 1, feet - 25, 24, 25, sfbFrogLeaping);
+          } else {
+            drawArt(d, ox, feet - DASH_FROG_H, DASH_FROG_W, DASH_FROG_H,
+                    sfbFrog);
+          }
+        } else if (o.flying) {  // facing the bird it is flying at
           const uint16_t* const frames[] = {assets.birdOpen.pixels(),
                                             assets.birdTransition.pixels(),
                                             assets.birdClosed.pixels()};
@@ -1654,6 +1785,12 @@ void runRunner(TFT_eSPI& display) {
                     sfbGorillaHeight, o.red ? sfbRedGorilla : sfbGorilla);
           }
         }
+      }
+      for (const auto& r : rings) {
+        if (!r.active) continue;
+        drawArt(d, static_cast<int16_t>(r.x) - sfbMageRingWidth / 2,
+                DASH_RING_Y - sfbMageRingHeight / 2, sfbMageRingWidth,
+                sfbMageRingHeight, sfbMageRing);
       }
       if (ducking) {
         drawArt(d, static_cast<int16_t>(x) + 16 - sfbDuckWidth / 2,
@@ -1678,6 +1815,8 @@ void runRunner(TFT_eSPI& display) {
   if (distance / 10 > best) saveRunnerBest(distance / 10);
   assets.release();
   sprites.release();
+  owlUp.release();
+  owlDown.release();
 }
 
 void runFlashyGolf(TFT_eSPI& display) {
@@ -1710,7 +1849,7 @@ void runFlashyGolf(TFT_eSPI& display) {
 
   GolfBall ball = {};
   GolfHole hole = {};
-  float restX = 0, restY = 0, camera = 0;
+  float camera = 0;
   float lift = 0;  // how far the view is raised: 0 or below
   float tilt = 0;  // radians, clockwise
   uint16_t flaps = 0;
@@ -1733,8 +1872,6 @@ void runFlashyGolf(TFT_eSPI& display) {
         }
       }
     }
-    restX = ball.x;
-    restY = ball.y;
     camera = constrain(ball.x - W / 2, 0.0f, level.columns * 16.0f - W);
     lift = 0;
     flaps = 0;
@@ -1821,13 +1958,9 @@ void runFlashyGolf(TFT_eSPI& display) {
           saveGolfBest(chosen, flaps);
         }
         audioPlayTone(flaps <= level.silver ? 1320 : 880, 200);
-      } else if (ball.y > H + 20) {  // down a pit
-        ball = {restX, restY, 0, 0, 0, 1};
-        tilt = 0;
+      } else if (ball.y > H + 20) {  // down a pit: the hole starts over
+        start();
         audioPlayTone(200, 200);
-      } else if (resting) {
-        restX = ball.x;
-        restY = ball.y;
       }
     }
     const float target =
@@ -1871,7 +2004,12 @@ void runFlashyGolf(TFT_eSPI& display) {
                   wing > 0 ? golfEggDown : golfEggUp);
 
       char line[48];
-      snprintf(line, sizeof(line), "Level %u   Flaps %u", chosen + 1, flaps);
+      char record[8] = "--";
+      if (best[chosen] != 0) {
+        snprintf(record, sizeof(record), "%u", best[chosen]);
+      }
+      snprintf(line, sizeof(line), "Level %u  Flaps %u  Best %s", chosen + 1,
+               flaps, record);
       text(d, line, 6, 8, TFT_BLACK, 1, ML_DATUM);
       golfStar(d, W - 76, 9, 7, GOLF_GOLD, flaps <= level.gold);
       snprintf(line, sizeof(line), "%u", level.gold);

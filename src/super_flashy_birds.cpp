@@ -45,14 +45,18 @@ constexpr int16_t MAX_ROWS = LEVEL_MAX_ROWS;  // tallest level, in tiles
 // tools/build_levels.py turns them into include/super_flashy_levels.h, which
 // defines `Level` and the LEVELS table. PlatformIO runs it before each build.
 static_assert(TILE == 16, "levels/*.txt maps assume 16 px tiles");
-constexpr uint8_t MAX_GORILLAS = LEVEL_MAX_GORILLAS;
+// Extra room for what MagiCcoon blasts turn bricks into, of each sort.
+constexpr uint8_t BLAST_SPARES = 6;
+constexpr uint8_t MAX_GORILLAS = LEVEL_MAX_GORILLAS + BLAST_SPARES;
 constexpr uint16_t BOX_MAX = LEVEL_MAX_BOXES;
 // The slots after the boxes hold the nests.
 constexpr uint16_t BOX_SLOTS = BOX_MAX + LEVEL_MAX_NESTS;
 // Only boxes that give something out need room for an egg, rat or bean.
-constexpr uint16_t SPECIAL_SLOTS = LEVEL_MAX_SPECIALS;
-constexpr uint8_t FOX_MAX = LEVEL_MAX_FOXES;
+// The spare slots after those are for eggs a blast makes out of plain bricks.
+constexpr uint16_t SPECIAL_SLOTS = LEVEL_MAX_SPECIALS + BLAST_SPARES;
+constexpr uint8_t FOX_MAX = LEVEL_MAX_FOXES + BLAST_SPARES;
 constexpr uint8_t FROG_MAX = LEVEL_MAX_FROGS;
+constexpr uint8_t MAGE_MAX = LEVEL_MAX_MAGES;
 
 const Level* level = &LEVELS[0];
 
@@ -67,8 +71,8 @@ constexpr uint32_t MOMENTUM_GRACE_MS = 350;
 constexpr uint32_t JUMP_BUFFER_MS = 120;
 constexpr float CROUCH_SPEED = 2.4f;  // walk while crouched
 constexpr float STOMP_BOUNCE = -8.0f;
-// Jump pressed as the bird lands on an enemy: about twice a normal jump.
-constexpr float STOMP_BOOST_VELOCITY = -15.0f;
+// Jump pressed as the bird lands on an enemy: it goes as high as a normal jump
+// taken from one block above the enemy's feet.
 constexpr uint32_t STOMP_BOOST_MS = 250;  // how late the press may come
 // How far below an enemy's head the feet may have been and still stomp it.
 constexpr float STOMP_REACH = 10.0f;
@@ -97,6 +101,9 @@ constexpr int16_t FALL_RESET_DEPTH = 120;
 constexpr int16_t GORILLA_W = 23;
 constexpr int16_t GORILLA_H = 20;
 constexpr int16_t GORILLA_SINK = 0;
+// What has to fit when it drops: a block, less than it is drawn.
+constexpr int16_t GORILLA_BODY = 16;
+constexpr float GORILLA_INSET = (GORILLA_W - GORILLA_BODY) / 2.0f;
 constexpr int16_t PATROL_RANGE = 6 * TILE;  // blocks each way from home
 constexpr float PATROL_SPEED = 1.1f;
 constexpr float CHASE_SPEED = 1.6f;
@@ -127,6 +134,9 @@ struct Gorilla {
   int16_t homeRow;  // the row it stands in; it stays on ground of this level
   uint8_t stun;     // ticks left stunned by a thrown box
   float knockVx;    // slide from that hit
+  uint8_t carrier;  // 1 + the gorilla it stands on; 0 = none
+  float rideDx;     // where it sits on that one's head
+  bool falling;     // knocked or dropped off a stack
 };
 
 // Feet y of something standing in map row `row` (on the ground below it).
@@ -136,9 +146,38 @@ int16_t columnAt(float worldX) {
   return static_cast<int16_t>(floorf(worldX / TILE));
 }
 
+// Chained wood that a key has opened, per column of the map: gone for good.
+uint32_t gOpened[LEVEL_MAX_LOCK_COLS];
+
+bool openedTile(int16_t col, int16_t row) {
+  return col < LEVEL_MAX_LOCK_COLS && ((gOpened[col] >> row) & 1u);
+}
+
 bool solidTile(int16_t col, int16_t row) {
   if (col < 0 || col >= level->tiles || row < 0 || row >= 32) return false;
-  return (level->solid[col] >> row) & 1u;
+  return ((level->solid[col] >> row) & 1u) && !openedTile(col, row);
+}
+
+// ---- Wood, chains and locks -------------------------------------------------
+// Wood is solid ground, and chains lie on it. A lock is a block of its own
+// beside chained wood; a key opens it, and it and the chained wood joined to it
+// disappear.
+bool lockLayer(const uint32_t* mask, int16_t col, int16_t row) {
+  if (mask == nullptr) return false;  // a map without any
+  if (col < 0 || col >= level->tiles || row < 0 || row >= 32) return false;
+  return ((mask[col] >> row) & 1u) && !openedTile(col, row);
+}
+
+bool woodTile(int16_t col, int16_t row) {
+  return lockLayer(level->wood, col, row);
+}
+
+bool chainTile(int16_t col, int16_t row) {
+  return lockLayer(level->chains, col, row);
+}
+
+bool lockTile(int16_t col, int16_t row) {
+  return lockLayer(level->locks, col, row);
 }
 
 // ---- Direction blocks -------------------------------------------------------
@@ -198,7 +237,10 @@ bool blocksJump(int16_t col, int16_t row) {
 // out that chases the bird and bites.
 // Bean is a mystery box that holds a magic bean instead of an egg. Coin is a
 // brick that gives up one coin, then darkens and stays instead of breaking.
-enum class BoxKind : uint8_t { Plain, Mystery, Bean, Nest, Coin };
+// Hidden is a coin brick nobody can see: it counts as broken, so nothing
+// touches or draws it, until the bird's head hits it from below. Then it
+// gives its coin at once and stays as a used coin brick.
+enum class BoxKind : uint8_t { Plain, Mystery, Bean, Nest, Coin, Hidden };
 
 constexpr int16_t BOX_SIZE = TILE;  // boxes are exactly one tile
 
@@ -218,7 +260,31 @@ enum class EggState : uint8_t { None, Emerging, Idle, Hop, Open };
 
 // Red refills hearts, blue is a speed boost, green is an extra life. A coin
 // comes out of a coin brick and behaves like an egg that is never rotten.
-enum class EggKind : uint8_t { Red, Blue, Green, Coin };
+// Gold and Infinity only come out of mystery boxes filled with them.
+// A pocket watch (stops time) is placed in the map or in a mystery box by
+// hand, or conjured from a brick by a blast; a box never picks one at random.
+enum class EggKind : uint8_t { Red, Blue, Green, Coin, Gold, Infinity, Watch };
+
+// What a filled mystery box holds: its kind in Level::boxes, less
+// FILLED_BOX_KIND. The order matches MYSTERY in tools/build_levels.py.
+enum class BoxContent : int8_t {
+  Random = -1,
+  Coin,
+  Gold,
+  Infinity,
+  Green,
+  Red,
+  Blue,
+  Rotten,
+  Cardboard,
+  Ball,
+  Watch
+};
+constexpr int16_t FILLED_BOX_KIND = 4;
+// A golden egg inside a box is listed with the level's golden eggs at this row
+// less the box's, far below the map, so nothing draws or touches it there.
+constexpr int16_t HIDDEN_GOLD_ROW = -100;
+constexpr float ITEM_POP = -5.0f;  // a box or ball popping out
 
 struct Egg {
   EggState state;
@@ -232,8 +298,10 @@ struct Egg {
 };
 
 constexpr int16_t RAT_W = 30;  // super/rat.rgb565
-constexpr int16_t RAT_H = 19;
+constexpr int16_t RAT_H = 18;
 constexpr int16_t RAT_SINK = 0;
+constexpr float RAT_JUMP_VELOCITY = -6.0f;  // about 23 px: onto one block
+constexpr float RAT_SIGHT_X = 180.0f;    // how far off it spots a key
 
 struct Rat {
   bool active;
@@ -247,14 +315,15 @@ struct Rat {
 };
 
 // Glow frogs puff their throats while they sit. The nearer the bird, the less
-// they wait between hops, straight up and down. Now and then they dart a block
-// or two to one side along the ground, and later back again.
+// they wait between hops, straight up and down. Often they make two quick darts
+// of a block each to one side along the ground, and later back again.
 constexpr int16_t FROG_W = 22;  // the sitting art; the other two are bigger
 constexpr int16_t FROG_H = 20;
 constexpr float FROG_HOP_VELOCITY = -8.2f;     // about 44 px high
-constexpr float FROG_DASH_SPEED = 8.0f;  // sideways, half a block a tick
-constexpr int FROG_STROLL_ONE_IN = 100;  // per tick left alone (~3 s)
-constexpr int FROG_SIDE_ONE_IN = 3;      // of its moves with the bird near
+constexpr float FROG_DASH_SPEED = 5.0f;  // sideways, about 3 blocks in 10 ticks
+constexpr uint8_t FROG_DASH_GAP = 5;     // ticks between the two darts
+constexpr int FROG_STROLL_ONE_IN = 40;  // per tick left alone (~1.2 s)
+constexpr int FROG_SIDE_ONE_IN = 2;     // of its moves with the bird near
 constexpr float FROG_NOTICE_DIST = 9 * TILE;   // starts hopping this close
 constexpr float FROG_FRANTIC_DIST = 2 * TILE;  // hops fastest this close
 constexpr uint8_t FROG_LONG_WAIT = 50;         // ticks sat between hops, far
@@ -277,7 +346,103 @@ struct Frog {
   float targetX;  // where this dash is heading
   float dashVx;   // 0 unless darting sideways
   uint8_t cooldown;  // ticks still to sit after a jump
+  uint8_t dashesLeft;  // darts still to start after this one
+  uint8_t dashGap;     // ticks until the next of them
 };
+
+// MagiCcoons stand still and fire red blasts at the bird. Every so often one
+// fades out, stays gone a moment and fades back in somewhere close by. It
+// cannot be touched, and cannot hurt, unless it is fully there.
+constexpr int16_t MAGE_W = 20;  // body; the 25 px art overhangs it a little
+constexpr int16_t MAGE_H = 23;
+constexpr int16_t MAGE_ART_W = 25;       // super/mage.rgb565
+constexpr int16_t MAGE_FIRE_ART_W = 37;  // super/mage_fire.rgb565, arm out
+constexpr int16_t MAGE_ART_H = 25;
+constexpr int16_t MAGE_GLOW_W = 13;  // super/mage_blast.rgb565
+constexpr int16_t MAGE_GLOW_H = 14;
+constexpr int16_t RING_W = 8;  // super/mage_ring.rgb565, the projectile
+constexpr int16_t RING_H = 12;
+constexpr float MAGE_RANGE_X = 11 * TILE;  // notices the bird this close
+constexpr float MAGE_RANGE_Y = 7 * TILE;
+// All in ticks of FRAME_MS.
+constexpr uint16_t MAGE_STAY_TICKS = 2500 / 30;  // between teleports
+constexpr uint16_t MAGE_FADE_TICKS = 225 / 30;   // each way
+constexpr uint16_t MAGE_GONE_TICKS = 750 / 30;
+constexpr uint8_t MAGE_SHOT_TICKS = 1360 / 30;  // between bursts
+// A visit is only long enough for one burst, except every fourth, which has
+// two: five bursts in four visits.
+constexpr uint8_t MAGE_DOUBLE_EVERY = 4;
+constexpr uint8_t MAGE_FIRST_SHOT_TICKS = 1000 / 30;  // after appearing
+// A burst: the glow in front of the staff loads in, then three rings leave
+// it one right behind the other.
+constexpr uint8_t MAGE_CHARGE_TICKS = 5;
+constexpr uint8_t MAGE_BURST_SHOTS = 3;
+constexpr uint8_t MAGE_BURST_GAP = 2;
+constexpr uint8_t MAGE_FIRE_TICKS =  // the firing pose is held
+    MAGE_CHARGE_TICKS + (MAGE_BURST_SHOTS - 1) * MAGE_BURST_GAP + 3;
+constexpr int16_t MAGE_JUMP_COLS = 12;  // farthest a teleport goes, in tiles
+constexpr int16_t MAGE_JUMP_ROWS = 5;
+
+enum class MageState : uint8_t { Here, FadeOut, Gone, FadeIn };
+
+struct Mage {
+  bool active;
+  float x;  // world x of the left side
+  float y;  // world y of the feet
+  float vy;
+  MageState state;
+  uint16_t timer;    // ticks left in this state
+  uint8_t shotWait;  // ticks until the next burst
+  uint8_t visits;    // finished teleports, counted round MAGE_DOUBLE_EVERY
+  uint8_t firing;    // ticks the firing pose still shows
+  float shotX;       // where this burst's rings start, and their speed
+  float shotY;
+  float shotVx;
+  float shotVy;
+  bool facingRight;
+  uint8_t stun;
+  float knockVx;
+  bool hasKey;   // drops it once no MagiCcoon is left on screen
+  bool counted;  // its death has been dealt with
+};
+
+constexpr int16_t KEY_W = 16;  // its body, a block wide, so it fits in one
+constexpr int16_t KEY_ART_W = 25;  // super/key.rgb565, hanging over each side
+constexpr int16_t KEY_H = 16;
+constexpr int16_t LOCK_H = 25;  // super/lock.rgb565, a tile wide
+// The bottom 16 rows are the lock's block; the shackle above them spills onto
+// the chained wood beside it.
+constexpr int16_t LOCK_SPILL = LOCK_H - TILE;
+constexpr int16_t LOCK_REACH = 3;  // how near the bird opens it
+constexpr float KEY_POP = -6.0f;
+
+// A key lying in the world, waiting to be picked up.
+struct Key {
+  bool active;
+  float x;  // world x of the left side
+  float y;  // world y of the bottom
+  float vy;
+  float homeX;  // where it comes back to if it falls down a pit
+  float homeY;
+  float vx;      // sliding after something thrown hit it
+  uint16_t rat;  // 1 + the rat carrying it; 0 = nobody
+};
+
+constexpr uint8_t MAX_BLASTS = 24;
+constexpr float BLAST_SPEED = 5.25f;
+constexpr int16_t BLAST_HIT = 8;    // square around its middle that hurts
+constexpr uint8_t BLAST_LIFE = 60;  // ticks, about 300 px of flight
+
+struct Blast {
+  float x;  // world position of the middle
+  float y;
+  float vx;
+  float vy;
+  uint8_t life;  // ticks left; 0 = unused
+  uint16_t brick;  // 1 + the last brick it flew into, so each gets one chance
+};
+
+constexpr int BLAST_CHANGE_ONE_IN = 8;  // per ring per brick it flies into
 
 // Timed effects and health for the bird.
 struct Status {
@@ -285,7 +450,16 @@ struct Status {
   uint32_t invulnUntil;
   uint32_t speedBoostUntil;
   int lives;
+  uint32_t timeStopUntil;  // the pocket watch
 };
+
+constexpr int16_t WATCH_W = 15;  // super/pocket_watch.rgb565
+constexpr int16_t WATCH_H = 17;
+// While the pocket watch runs, enemies and their blasts hang where they are
+// and cannot hurt (they can still be stomped or hit), and the level timers
+// stand still. What the bird does carries on.
+bool gTimeStopped = false;
+uint32_t gAnimMs = 0;  // millis(), held while time is stopped
 
 constexpr int16_t EGG_SIZE = 16;
 constexpr float EGG_EMERGE_SPEED = 2.0f;
@@ -298,6 +472,7 @@ constexpr float BOOST_SPEED_FACTOR = 1.3f;
 constexpr float RAT_SPEED = 1.5f;
 constexpr int PLAYER_MAX_HP = 3;
 constexpr int START_LIVES = 10;
+constexpr uint16_t COINS_PER_LIFE = 100;
 constexpr uint32_t INVULN_MS = 1500;
 constexpr float HURT_KNOCKBACK = 3.5f;
 constexpr float HURT_POP = -5.0f;
@@ -316,8 +491,10 @@ Rat rats[SPECIAL_SLOTS];  // rats[i] hatched from eggs[i]
 // leap high, and at the top of the leap pounce forward.
 enum class FoxState : uint8_t { Idle, Prowl, Windup, Leap, Pounce, Recover };
 
-constexpr int16_t FOX_W = 38;  // super/fox.rgb565
-constexpr int16_t FOX_H = 20;
+constexpr int16_t FOX_W = 31;  // super/fox.rgb565
+constexpr int16_t FOX_H = 26;
+constexpr int16_t FOX_CROUCH_W = 29;  // super/fox_pounce.rgb565
+constexpr int16_t FOX_CROUCH_H = 21;
 constexpr float FOX_RUN_SPEED = 2.8f;          // faster than a walking bird
 constexpr float FOX_WAKE_DIST = 180.0f;
 constexpr float FOX_POUNCE_RANGE = 110.0f;
@@ -339,10 +516,18 @@ struct Fox {
   bool facingRight;
   uint8_t stun;
   float knockVx;
+  float leapFrom;  // feet height it leapt from
 };
 
 Fox foxes[FOX_MAX];
 Frog frogs[FROG_MAX];
+Mage mages[MAGE_MAX];
+Blast blasts[MAX_BLASTS];
+// Room for every holder's key, and for the ones placed in the map.
+constexpr uint8_t KEY_SLOTS = MAGE_MAX + LEVEL_MAX_PLACED_KEYS;
+Key keys[KEY_SLOTS];
+uint8_t gKeysOwed = 0;  // holders are dead, but other MagiCcoons are around
+uint8_t gKeysHeld = 0;  // carried by the bird, through sublevels too
 
 constexpr uint8_t STUN_TICKS = 70;  // about 2 s
 constexpr float STUN_KNOCK_SPEED = 4.5f;
@@ -396,7 +581,7 @@ constexpr uint32_t BEAN_DROP_HOLD_MS = 1000;  // hold crouch to set it down
 // ---- Cardboard boxes and tennis balls ---------------------------------------
 // Loose items. Walking into one slides it; touching it while crouched picks it
 // up. A held crouch throws it or sets it down. A thrown box knocks an enemy
-// back and stuns it; a thrown ball kills it.
+// back and stuns it; a thrown ball kills it, except a gorilla, which blocks it.
 enum class ItemKind : uint8_t { Cardboard, Ball };
 enum class ItemState : uint8_t { None, Free, Carried };
 
@@ -410,16 +595,18 @@ struct Item {
   bool thrown;  // hurts enemies until it comes to rest
   bool armed;   // false until the bird stops touching an item it handled
   float angle;  // how far a ball has turned, in radians (clockwise)
+  bool knocked;  // hit out of a stack: slides through direction blocks
 };
 
 // The extra slots are for items carried in from another area.
-constexpr uint8_t ITEM_SLOTS = LEVEL_MAX_ITEMS + 4;
+constexpr uint8_t ITEM_SLOTS = LEVEL_MAX_ITEMS + 4 + BLAST_SPARES;
 Item items[ITEM_SLOTS];
 
 constexpr int16_t CARDBOARD_SIZE = 16;
 constexpr int16_t BALL_SIZE = 12;
 constexpr float ITEM_SLIDE_SPEED = 3.5f;  // at least this fast when walked into
 constexpr float ITEM_FRICTION = 0.25f;
+constexpr float STACK_KNOCK_SPEED = 6.0f;  // a box hit out of a stack
 constexpr float ITEM_BOUNCE = 0.3f;  // speed kept after hitting something
 constexpr float THROW_SPEED = 7.0f;
 constexpr float BALL_THROW_SPEED = 11.0f;
@@ -689,6 +876,43 @@ void updateParticles() {
   }
 }
 
+BoxContent contentOf(const Box& b) {
+  const int16_t i = &b - boxes;
+  if (i >= level->boxCount || level->boxes[i][2] < FILLED_BOX_KIND) {
+    return BoxContent::Random;
+  }
+  return static_cast<BoxContent>(level->boxes[i][2] - FILLED_BOX_KIND);
+}
+
+// The place in level->golds of the egg inside box b, or 0xFF.
+uint8_t hiddenGoldIn(const Box& b) {
+  const int16_t* spawn = level->boxes[&b - boxes];
+  for (uint8_t i = 0; i < level->goldCount; ++i) {
+    if (level->golds[i][0] == spawn[0] / TILE &&
+        level->golds[i][1] == HIDDEN_GOLD_ROW - spawn[1] / TILE) {
+      return i;
+    }
+  }
+  return 0xFF;
+}
+
+// A cardboard box or tennis ball jumps out of the top of box b.
+void popItem(const Box& b, ItemKind kind) {
+  const int16_t size = kind == ItemKind::Ball ? BALL_SIZE : CARDBOARD_SIZE;
+  for (auto& it : items) {
+    if (it.state != ItemState::None) continue;
+    it = {ItemState::Free,
+          kind,
+          b.x + (b.w - size) / 2.0f,
+          static_cast<float>(b.y),
+          0,
+          ITEM_POP,
+          false,
+          true};
+    break;
+  }
+}
+
 // The bird bumped a box from below.
 void hitBox(Box& b) {
   if (b.kind == BoxKind::Nest) return;
@@ -702,11 +926,24 @@ void hitBox(Box& b) {
   if (b.used) return;
   b.used = true;
   b.bump = 6;
+  if (b.kind == BoxKind::Hidden) {
+    b.broken = false;  // there for good now
+    ++coinCount;
+    audioPlayTone(1568, 60);
+    return;
+  }
   audioPlayTone(880, 40);
   if (b.kind == BoxKind::Bean) {
     const int16_t col = b.x / TILE;
     beans[b.slot] = {BeanState::Emerging, col, static_cast<float>(b.y + TILE),
                          0, static_cast<float>(b.y), true, 0};
+    return;
+  }
+  const BoxContent content =
+      b.kind == BoxKind::Mystery ? contentOf(b) : BoxContent::Random;
+  if (content == BoxContent::Cardboard || content == BoxContent::Ball) {
+    popItem(b, content == BoxContent::Ball ? ItemKind::Ball
+                                           : ItemKind::Cardboard);
     return;
   }
   Egg& e = eggs[b.slot];
@@ -718,6 +955,17 @@ void hitBox(Box& b) {
   if (b.kind == BoxKind::Coin) {
     e.rotten = false;
     e.kind = EggKind::Coin;
+  } else if (content != BoxContent::Random) {
+    e.rotten = content == BoxContent::Rotten;
+    e.kind = content == BoxContent::Coin       ? EggKind::Coin
+             : content == BoxContent::Gold     ? EggKind::Gold
+             : content == BoxContent::Infinity ? EggKind::Infinity
+             : content == BoxContent::Green    ? EggKind::Green
+             : content == BoxContent::Blue     ? EggKind::Blue
+             : content == BoxContent::Watch    ? EggKind::Watch
+                                               : EggKind::Red;
+    // A golden egg remembers which of the level's it is.
+    if (content == BoxContent::Gold) e.timer = hiddenGoldIn(b);
   } else {
     e.rotten = random(ROTTEN_ONE_IN) == 0;
     const long roll = random(5);  // red 40%, blue 40%, green 20%
@@ -734,7 +982,9 @@ void bumpHead(Player& p, int16_t screenH) {
   const float head = p.y - height;
   const float prevHead = head - p.vy;
   for (auto& b : boxes) {
-    if (b.broken) continue;
+    // A hidden brick is only there for a head coming up from below.
+    const bool hidden = b.kind == BoxKind::Hidden && !b.used;
+    if (b.broken && !hidden) continue;
     const float overlap = min(p.x + PLAYER_W, static_cast<float>(b.x + b.w)) -
                           max(p.x, static_cast<float>(b.x));
     if (overlap < SUPPORT_OVERLAP) continue;
@@ -879,6 +1129,12 @@ bool decorTile(int16_t col, int16_t row) {
   return (level->decor[col] >> row) & 1u;
 }
 
+// Grass of the plain kind: solid ground that is neither a direction block nor
+// wood nor a lock.
+bool turfTile(int16_t col, int16_t row) {
+  return plainTile(col, row) && !woodTile(col, row) && !lockTile(col, row);
+}
+
 // Draw every tile of one layer with a single flat tile (the game is plain 2D).
 void drawLayer(TFT_eSPI& d, bool (*solid)(int16_t, int16_t), const uint16_t* tile,
                int16_t cameraX, int16_t screenH) {
@@ -922,6 +1178,134 @@ void joinTile(const uint16_t* art, uint8_t joins, uint16_t* out) {
   }
 }
 
+// True if more of `is` runs up and down through the cell than side to side.
+bool runsVertical(bool (*is)(int16_t, int16_t), int16_t col, int16_t row) {
+  int across = 0;
+  int upright = 0;
+  for (int16_t c = col - 1; is(c, row); --c) ++across;
+  for (int16_t c = col + 1; is(c, row); ++c) ++across;
+  for (int16_t r = row - 1; is(col, r); --r) ++upright;
+  for (int16_t r = row + 1; is(col, r); ++r) ++upright;
+  return upright > across;
+}
+
+// The pixel at (x, y) inside a wood group: the middle color, with now and then
+// a lighter or darker one. It depends only on where the pixel is in the map, so
+// the speckles stay put.
+uint16_t woodInside(uint16_t middle, uint32_t x, uint32_t y) {
+  uint32_t h = x * 374761393u + y * 668265263u;
+  h = (h ^ (h >> 13)) * 1274126177u;
+  const uint32_t roll = (h ^ (h >> 16)) % 14;
+  if (roll > 1) return middle;
+  const int sixteenths = roll == 0 ? 21 : 11;  // lighter, darker
+  const int r = min(31, (middle >> 11) * sixteenths / 16);
+  const int g = min(63, ((middle >> 5) & 0x3F) * sixteenths / 16);
+  const int b = min(31, (middle & 0x1F) * sixteenths / 16);
+  return (r << 11) | (g << 5) | b;
+}
+
+// Wood faces along the longer line of wood through it: the art lies flat, and
+// is turned on end for an upright one. Pieces facing the same way that lie
+// side by side read as one thick beam: the light edge stays on the top (or
+// left) of the whole, the dark one on the bottom (or right), and what is in
+// between is the middle color, lightly speckled. tools/level_editor.py does the
+// same.
+void woodArt(int16_t col, int16_t row, bool vertical, uint16_t* out) {
+  const auto joins = [&](int16_t c, int16_t r) {
+    return woodTile(c, r) && runsVertical(woodTile, c, r) == vertical;
+  };
+  const bool light = vertical ? joins(col - 1, row) : joins(col, row + 1);
+  const bool dark = vertical ? joins(col + 1, row) : joins(col, row - 1);
+  const uint16_t middle = pgm_read_word(&sfbWood[3 * 16]);  // a plain row
+  for (int y = 0; y < 16; ++y) {
+    for (int x = 0; x < 16; ++x) {
+      const int along = vertical ? y : x;
+      const int across = vertical ? x : y;
+      out[y * 16 + x] = (light && across < 8) || (dark && across >= 8)
+                            ? woodInside(middle, col * 16 + x, row * 16 + y)
+                            : pgm_read_word(&sfbWood[across * 16 + along]);
+    }
+  }
+}
+
+constexpr int16_t CHAIN_H = 9;  // super/chain.rgb565, a tile long
+
+// A chain follows its own longer line, or the grain of its wood.
+void chainArt(int16_t col, int16_t row, bool woodVertical, uint16_t* out) {
+  int across = 0;
+  int upright = 0;
+  // A lock beside it counts, so the chain runs into the shackle.
+  const auto linked = [](int16_t c, int16_t r) {
+    return chainTile(c, r) || lockTile(c, r);
+  };
+  if (linked(col - 1, row)) ++across;
+  if (linked(col + 1, row)) ++across;
+  if (linked(col, row - 1)) ++upright;
+  if (linked(col, row + 1)) ++upright;
+  const bool vertical = across == upright ? woodVertical : upright > across;
+  for (int i = 0; i < 16 * 16; ++i) out[i] = SFB_TRANSPARENT;
+  constexpr int OFF = (16 - CHAIN_H) / 2;  // centered across the tile
+  for (int a = 0; a < CHAIN_H; ++a) {
+    for (int b = 0; b < 16; ++b) {
+      const int x = vertical ? a + OFF : b;
+      const int y = vertical ? b : a + OFF;
+      out[y * 16 + x] = pgm_read_word(&sfbChain[a * 16 + b]);
+    }
+  }
+}
+
+// The lock in the cell whose top left is at (x, top): x on screen, top in the
+// world. Its shackle points at the chained wood beside it (above, if there is
+// some, before below and the sides).
+void drawLock(TFT_eSPI& d, int16_t col, int16_t row, int16_t x, int16_t top) {
+  const bool above = chainTile(col, row + 1);
+  const bool below = !above && chainTile(col, row - 1);
+  const bool left = !above && !below && chainTile(col - 1, row);
+  const bool right = !above && !below && !left && chainTile(col + 1, row);
+  if (!left && !right) {
+    drawScaled(d, x, below ? top : top - LOCK_SPILL, TILE, LOCK_H, sfbLock,
+               false, LOCK_H, 1, below);
+    return;
+  }
+  uint16_t turned[LOCK_H * TILE];  // on its side: LOCK_H wide
+  for (int y = 0; y < TILE; ++y) {
+    for (int dx = 0; dx < LOCK_H; ++dx) {
+      const int sx = left ? TILE - 1 - y : y;
+      const int sy = left ? dx : LOCK_H - 1 - dx;
+      turned[y * LOCK_H + dx] = pgm_read_word(&sfbLock[sy * TILE + sx]);
+    }
+  }
+  drawScaled(d, left ? x - LOCK_SPILL : x, top, LOCK_H, TILE, turned, false,
+             TILE, 1);
+}
+
+void drawWood(TFT_eSPI& d, int16_t cameraX, int16_t screenH) {
+  if (sfbWood == nullptr || sfbChain == nullptr || sfbLock == nullptr) return;
+  const int16_t first = max(0, cameraX / TILE - 1);
+  const int16_t last =
+      min<int16_t>(level->tiles - 1, (cameraX + d.width()) / TILE + 1);
+  uint16_t tile[16 * 16];
+  for (int16_t col = first; col <= last; ++col) {
+    for (int16_t row = 0; row < MAX_ROWS; ++row) {
+      if (!woodTile(col, row)) continue;
+      const int16_t x = col * TILE - cameraX;
+      const bool vertical = runsVertical(woodTile, col, row);
+      woodArt(col, row, vertical, tile);
+      drawScaled(d, x, rowTop(row, screenH), 16, 16, tile, false, TILE, SCALE);
+      if (!chainTile(col, row)) continue;
+      chainArt(col, row, vertical, tile);
+      drawScaled(d, x, rowTop(row, screenH), 16, 16, tile, false, TILE, SCALE);
+    }
+  }
+  // Locks last: the chains run behind their shackles.
+  for (int16_t col = first; col <= last; ++col) {
+    for (int16_t row = 0; row < MAX_ROWS; ++row) {
+      if (!lockTile(col, row)) continue;
+      drawLock(d, col, row, col * TILE - cameraX, rowTop(row, screenH));
+    }
+  }
+}
+
 // Draw the grass (or cloud) tiles of one kind, joined to their own kind.
 void drawGrassLayer(TFT_eSPI& d, bool (*same)(int16_t, int16_t),
                     const uint16_t* tile, int16_t cameraX, int16_t screenH) {
@@ -947,7 +1331,8 @@ void drawGrassLayer(TFT_eSPI& d, bool (*same)(int16_t, int16_t),
 // True if something other than grass sits on top of a tile: dirt, a direction
 // block or an intact box.
 bool coveredAbove(int16_t col, int16_t row, int16_t screenH) {
-  if (decorTile(col, row + 1) ||
+  if (decorTile(col, row + 1) || woodTile(col, row + 1) ||
+      lockTile(col, row + 1) ||
       (arrowAt(col, row + 1) != ARROW_NONE && !yellowTile(col, row + 1))) {
     return true;
   }
@@ -970,7 +1355,7 @@ bool inSkyLevel() {
 
 // Grass of either color, for outlines and shading.
 bool grassTile(int16_t col, int16_t row) {
-  return plainTile(col, row) || yellowTile(col, row);
+  return turfTile(col, row) || yellowTile(col, row);
 }
 
 bool boxAt(int16_t col, int16_t row, int16_t screenH);
@@ -1029,13 +1414,15 @@ void drawSkyShade(TFT_eSPI& d, int16_t col, int16_t row, int16_t cameraX,
   }
 }
 
+int safePitAt(int16_t col);
+
 void drawGround(TFT_eSPI& d, int16_t cameraX, int16_t screenH) {
   // In sublevels the X ground is cloud, so is the H background, and the
   // direction blocks are the white ones.
   const bool cloud = inSkyLevel();
   drawLayer(d, decorTile, cloud ? sfbCloudBackground : sfbDirt, cameraX,
             screenH);  // dirt / background
-  drawGrassLayer(d, plainTile, cloud ? sfbCloud : sfbGrass, cameraX, screenH);
+  drawGrassLayer(d, turfTile, cloud ? sfbCloud : sfbGrass, cameraX, screenH);
   drawGrassLayer(d, yellowTile, sfbYellowGrass, cameraX, screenH);
 
   const uint16_t* const arrowArt[] = {sfbArrowRight, sfbArrowLeft, sfbArrowUp,
@@ -1053,7 +1440,10 @@ void drawGround(TFT_eSPI& d, int16_t cameraX, int16_t screenH) {
       // Black outline on the sides and bottom of a grass tile that are not
       // touching another grass tile; the top only where something covers it.
       const bool yellow = yellowTile(col, row);
-      if (yellow || plainTile(col, row)) {
+      if (woodTile(col, row) || lockTile(col, row)) {
+        continue;  // drawn afterwards
+      }
+      if (yellow || turfTile(col, row)) {
         if (cloud && !yellow) continue;  // the cloud picture has its own edges
         const int16_t x = col * TILE - cameraX;
         const int16_t y = rowTop(row, screenH) - gCameraY;
@@ -1087,6 +1477,12 @@ void drawGround(TFT_eSPI& d, int16_t cameraX, int16_t screenH) {
                  (cloud ? whiteArt : grassy ? grassyArt : arrowArt)[arrow],
                  false, TILE, SCALE);
     }
+  }
+  drawWood(d, cameraX, screenH);
+  for (uint8_t i = 0; i < level->spotCount; ++i) {
+    if (level->spots[i][1] != 0) continue;  // only the lowest row has pits
+    drawScaled(d, level->spots[i][0] * TILE - cameraX, rowTop(0, screenH), 16,
+               16, sfbSafePit, false, TILE, SCALE);
   }
 }
 
@@ -1125,6 +1521,24 @@ void drawItem(TFT_eSPI& d, const Item& it, int16_t x, int16_t bottom) {
     art = turned;
   }
   drawScaled(d, x + s / 2 - 8, bottom - s / 2 - 8, 16, 16, art, false, 16, 1);
+}
+
+// A sprite dissolving: of every 16 pixels only `level` are drawn, in a fixed
+// pattern. (x, y) is its top left: x on screen, y in the world.
+void drawDissolved(TFT_eSPI& d, int16_t x, int16_t y, int16_t w, int16_t h,
+                   const uint16_t* pixels, bool flip, uint8_t level) {
+  constexpr uint8_t ORDER[4][4] = {
+      {0, 8, 2, 10}, {12, 4, 14, 6}, {3, 11, 1, 9}, {15, 7, 13, 5}};
+  y -= gCameraY;
+  if (pixels == nullptr || y + h <= gClipTop || y >= gClipBottom) return;
+  for (int16_t dy = 0; dy < h; ++dy) {
+    for (int16_t dx = 0; dx < w; ++dx) {
+      if (ORDER[dy % 4][dx % 4] >= level) continue;
+      const uint16_t color =
+          pgm_read_word(&pixels[dy * w + (flip ? w - 1 - dx : dx)]);
+      if (color != SFB_TRANSPARENT) d.drawPixel(x + dx, y + dy, color);
+    }
+  }
 }
 
 // Little stars over a stunned enemy; `top` is the world y of its head.
@@ -1187,6 +1601,9 @@ void darkenTile(const uint16_t* art, uint16_t* out) {
   }
 }
 
+void drawGlowingEgg(TFT_eSPI& d, int16_t x, int16_t top, const uint16_t* art,
+                    uint16_t glow);
+
 void drawBoxesAndEggs(TFT_eSPI& d, int16_t cameraX) {
   const int16_t screenW = d.width();
   // Eggs first: one pushing out of a box is covered by the box art.
@@ -1194,12 +1611,27 @@ void drawBoxesAndEggs(TFT_eSPI& d, int16_t cameraX) {
     if (e.state == EggState::None) continue;
     const int16_t ex = static_cast<int16_t>(e.x) - cameraX;
     if (ex + EGG_SIZE < 0 || ex > screenW) continue;
-    const uint16_t* art = e.kind == EggKind::Blue    ? sfbBlueEgg
+    if (e.state == EggState::Idle &&
+        (e.kind == EggKind::Gold || e.kind == EggKind::Infinity)) {
+      const bool gold = e.kind == EggKind::Gold;
+      drawGlowingEgg(d, ex, static_cast<int16_t>(e.y) - EGG_SIZE,
+                     gold ? sfbGoldEgg : sfbInfinityEgg,
+                     gold ? 0xFFE0 : TFT_WHITE);
+      continue;
+    }
+    const uint16_t* art = e.kind == EggKind::Gold       ? sfbGoldEgg
+                          : e.kind == EggKind::Infinity ? sfbInfinityEgg
+                          : e.kind == EggKind::Blue     ? sfbBlueEgg
                           : e.kind == EggKind::Green ? sfbGreenEgg
                           : e.kind == EggKind::Coin  ? sfbCoin
                                                      : sfbEgg;
     if (e.state == EggState::Hop) art = sfbEggCracking;
     if (e.state == EggState::Open) art = sfbEggOpen;
+    if (e.kind == EggKind::Watch && e.state != EggState::Open) {
+      drawScaled(d, ex, static_cast<int16_t>(e.y) - WATCH_H, WATCH_W, WATCH_H,
+                 sfbPocketWatch, false, WATCH_H, 1);
+      continue;
+    }
     drawScaled(d, ex, static_cast<int16_t>(e.y) - EGG_SIZE, 16, 16, art, false,
                EGG_SIZE, 1);
   }
@@ -1212,7 +1644,12 @@ void drawBoxesAndEggs(TFT_eSPI& d, int16_t cameraX) {
     const int16_t bx = b.x - cameraX;
     if (bx + b.w < 0 || bx > screenW) continue;
     // A used coin brick is the brick darkened like a used mystery box.
-    const bool coinBrick = b.kind == BoxKind::Coin;
+    const bool coinBrick =
+        b.kind == BoxKind::Coin || b.kind == BoxKind::Hidden;
+    if (b.kind == BoxKind::Hidden && b.bump > 0) {
+      drawScaled(d, bx, b.y - TILE - 2 * (7 - b.bump), 16, 16, sfbCoin, false,
+                 16, 1);
+    }
     uint16_t dark[TILE * TILE];
     const bool darkened = coinBrick && b.used && sfbBox != nullptr;
     if (darkened) darkenTile(sfbBox, dark);
@@ -1317,7 +1754,40 @@ struct Hud {
   uint32_t levelMs;  // time on this level
   uint32_t totalMs;  // time since the first level
   bool dropReady;    // letting go of crouch now sets the carried item down
+  uint8_t goldSlots;  // golden eggs in this level
+  uint8_t goldMask;   // bit i set: the i-th from the left has been collected
+  uint32_t timeLeftMs;  // of the pocket watch
 };
+
+// A hurt bird wears a bandage: a short slanted white strip across its wing.
+// Draws it over the frame `art`, w wide, whose top left is at (left, top):
+// left on screen, top in the world.
+void drawBandage(TFT_eSPI& d, const uint16_t* art, int16_t w, int16_t left,
+                 int16_t top, bool flip) {
+  struct Wing {
+    const uint16_t* art;
+    int8_t x;  // the middle of the wing in that picture
+    int8_t y;
+  };
+  const Wing wings[] = {{sfbBird, 5, 19},   {sfbWalk0, 8, 17},
+                        {sfbWalk1, 9, 16},  {sfbWalk2, 15, 18},
+                        {sfbWalk3, 11, 17}, {sfbWalk4, 7, 17},
+                        {sfbWalk5, 8, 17},  {sfbWalk6, 17, 19},
+                        {sfbWalk7, 15, 18}, {sfbDuck, 11, 4},
+                        {sfbDive, 10, 6}};
+  for (const auto& wing : wings) {
+    if (art == nullptr || wing.art != art) continue;
+    constexpr int8_t STRIP[6][2] = {{-3, -2}, {-2, -1}, {-1, -1},
+                                    {0, 0},   {1, 1},   {2, 1}};
+    for (const auto& dot : STRIP) {
+      const int16_t x = wing.x + dot[0];
+      d.drawFastVLine(left + (flip ? w - 1 - x : x) * BIRD_SCALE,
+                      top + (wing.y + dot[1]) * BIRD_SCALE - gCameraY,
+                      2 * BIRD_SCALE, TFT_WHITE);
+    }
+    return;
+  }
+}
 
 // m:ss.t, e.g. 1:05.3
 void formatTime(char* out, size_t size, uint32_t ms) {
@@ -1335,6 +1805,79 @@ float targetSink(const Player& p, int16_t screenH) {
   return (landing >= 0 && box < 1e8f && fabsf(box - landing) < 0.5f)
              ? 0.0f
              : static_cast<float>(BIRD_SINK);
+}
+
+// A MagiCcoon whose body starts at screen x `mx`.
+void drawMage(TFT_eSPI& d, const Mage& m, int16_t mx) {
+  if (!m.active || m.state == MageState::Gone) return;
+  const bool fire = m.firing > 0;
+  const uint16_t* art = fire ? sfbMageFire : sfbMage;
+  const int16_t w = fire ? MAGE_FIRE_ART_W : MAGE_ART_W;
+  // The art faces left, and the firing arm sticks out in front.
+  int16_t left = mx - (MAGE_ART_W - MAGE_W) / 2;
+  if (!m.facingRight) left -= w - MAGE_ART_W;
+  const int16_t top = static_cast<int16_t>(m.y) - MAGE_ART_H;
+  if (m.state == MageState::Here) {
+    drawScaled(d, left, top, w, MAGE_ART_H, art, m.facingRight, MAGE_ART_H, 1);
+  } else {
+    const int done = MAGE_FADE_TICKS - m.timer;
+    const int shown =
+        m.state == MageState::FadeIn ? done : MAGE_FADE_TICKS - done;
+    drawDissolved(d, left, top, w, MAGE_ART_H, art, m.facingRight,
+                  shown * 16 / MAGE_FADE_TICKS);
+  }
+  if (fire && m.state == MageState::Here && sfbMageBlast != nullptr) {
+    // The glow loads in column by column, from the right of the art (the
+    // staff's side) to the left.
+    const int elapsed = MAGE_FIRE_TICKS - m.firing;
+    const int shown = min<int>(
+        MAGE_GLOW_W, (elapsed + 1) * MAGE_GLOW_W / MAGE_CHARGE_TICKS);
+    uint16_t glow[MAGE_GLOW_W * MAGE_GLOW_H];
+    for (int y = 0; y < MAGE_GLOW_H; ++y) {
+      for (int x = 0; x < MAGE_GLOW_W; ++x) {
+        const int i = y * MAGE_GLOW_W + x;
+        glow[i] = x >= MAGE_GLOW_W - shown ? pgm_read_word(&sfbMageBlast[i])
+                                           : SFB_TRANSPARENT;
+      }
+    }
+    const int16_t gx = m.facingRight ? left + w - 2 : left - MAGE_GLOW_W + 2;
+    drawScaled(d, gx, static_cast<int16_t>(m.y) - 21, MAGE_GLOW_W, MAGE_GLOW_H,
+               glow, m.facingRight, MAGE_GLOW_H, 1);
+  }
+  if (m.hasKey) {  // held up over its head, fading along with it
+    const int16_t keyLeft = mx + (MAGE_W - KEY_ART_W) / 2;
+    const int16_t keyTop = top - KEY_H + 2;
+    if (m.state == MageState::Here) {
+      drawScaled(d, keyLeft, keyTop, KEY_ART_W, KEY_H, sfbKey, m.facingRight,
+                 KEY_H, 1);
+    } else {
+      const int done = MAGE_FADE_TICKS - m.timer;
+      const int shown =
+          m.state == MageState::FadeIn ? done : MAGE_FADE_TICKS - done;
+      drawDissolved(d, keyLeft, keyTop, KEY_ART_W, KEY_H, sfbKey, m.facingRight,
+                    shown * 16 / MAGE_FADE_TICKS);
+    }
+  }
+  if (m.stun > 0) {
+    drawStun(d, mx + MAGE_W / 2, static_cast<int16_t>(m.y) - MAGE_H);
+  }
+}
+
+void drawBlast(TFT_eSPI& d, const Blast& b, int16_t cameraX) {
+  if (b.life == 0 || sfbMageRing == nullptr) return;
+  // The ring, centered in a tile so it can be turned the way it flies.
+  uint16_t tile[16 * 16];
+  uint16_t turned[16 * 16];
+  for (auto& pixel : tile) pixel = SFB_TRANSPARENT;
+  for (int y = 0; y < RING_H; ++y) {
+    for (int x = 0; x < RING_W; ++x) {
+      tile[(y + (16 - RING_H) / 2) * 16 + x + (16 - RING_W) / 2] =
+          pgm_read_word(&sfbMageRing[y * RING_W + x]);
+    }
+  }
+  turnTile(tile, atan2f(b.vy, b.vx) - PI, turned);  // the art flies left
+  drawScaled(d, static_cast<int16_t>(b.x) - 8 - cameraX,
+             static_cast<int16_t>(b.y) - 8, 16, 16, turned, false, 16, 1);
 }
 
 void drawFrame(TFT_eSPI& d, const Player& p, const Gorilla* gorillas,
@@ -1386,10 +1929,13 @@ void drawFrame(TFT_eSPI& d, const Player& p, const Gorilla* gorillas,
     if (!f.active) continue;
     const int16_t fx = static_cast<int16_t>(f.x) - cameraX;
     if (fx + FOX_W < 0 || fx > d.width()) continue;
-    // Crouch (squash) while winding up; the art faces right.
-    const int16_t h = f.state == FoxState::Windup ? FOX_H - 6 : FOX_H;
-    drawScaled(d, fx, static_cast<int16_t>(f.y) - h + FOX_SINK, FOX_W, FOX_H, sfbFox,
-               !f.facingRight, h, 1);
+    // It crouches while winding up to pounce. The art faces left.
+    const bool crouched = f.state == FoxState::Windup;
+    const int16_t w = crouched ? FOX_CROUCH_W : FOX_W;
+    const int16_t h = crouched ? FOX_CROUCH_H : FOX_H;
+    drawScaled(d, fx + (FOX_W - w) / 2,
+               static_cast<int16_t>(f.y) - h + FOX_SINK, w, h,
+               crouched ? sfbFoxPounce : sfbFox, f.facingRight, h, 1);
     if (f.stun > 0) {
       drawStun(d, fx + FOX_W / 2, static_cast<int16_t>(f.y) - FOX_H);
     }
@@ -1410,7 +1956,7 @@ void drawFrame(TFT_eSPI& d, const Player& p, const Gorilla* gorillas,
       w = 24;
       h = 25;
       left = fx - 1;
-    } else if ((millis() / FROG_PUFF_MS + i) % 2 != 0) {
+    } else if ((gAnimMs / FROG_PUFF_MS + i) % 2 != 0) {
       art = sfbFrogPuffed;
       w = 25;
       if (!f.facingRight) left = fx + FROG_W - w;  // the throat swells forward
@@ -1420,6 +1966,21 @@ void drawFrame(TFT_eSPI& d, const Player& p, const Gorilla* gorillas,
     if (f.stun > 0) {
       drawStun(d, fx + FROG_W / 2, static_cast<int16_t>(f.y) - FROG_H);
     }
+  }
+
+  for (const auto& m : mages) {
+    const int16_t mx = static_cast<int16_t>(m.x) - cameraX;
+    const int16_t reach = MAGE_FIRE_ART_W + MAGE_GLOW_W;
+    if (mx + reach < 0 || mx - reach > d.width()) continue;
+    drawMage(d, m, mx);
+  }
+  for (const auto& b : blasts) drawBlast(d, b, cameraX);
+  for (const auto& k : keys) {
+    if (!k.active) continue;
+    drawScaled(d, static_cast<int16_t>(k.x) - cameraX -
+                      (KEY_ART_W - KEY_W) / 2,
+               static_cast<int16_t>(k.y) - KEY_H, KEY_ART_W, KEY_H, sfbKey, false,
+               KEY_H, 1);
   }
 
   for (const auto& c : corpses) {
@@ -1474,12 +2035,23 @@ void drawFrame(TFT_eSPI& d, const Player& p, const Gorilla* gorillas,
              static_cast<int16_t>(p.x) - cameraX + (p.facingRight ? -9 : 9),
              static_cast<int16_t>(p.y) - (p.ducking ? 4 : 9));
   }
+  if (gKeysHeld > 0 && !hud.blink) {  // a key rides on the bird's back
+    drawScaled(d,
+               static_cast<int16_t>(p.x) - cameraX + (p.facingRight ? -16 : 7),
+               static_cast<int16_t>(p.y) - (p.ducking ? 18 : 24), KEY_ART_W, KEY_H,
+               sfbKey, !p.facingRight, KEY_H, 1);
+  }
   if (!hud.blink) {
     // Drawn at full size; only the crouch hitbox (DUCK_H) is one block tall.
     const int16_t destH = artH * BIRD_SCALE;
-    drawScaled(d, static_cast<int16_t>(p.x) - (artW - 16) * BIRD_SCALE / 2 - cameraX,
-               static_cast<int16_t>(p.y + hud.sink) - destH, artW, artH, art,
-               !p.facingRight, destH, BIRD_SCALE);
+    const int16_t left = static_cast<int16_t>(p.x) -
+                         (artW - 16) * BIRD_SCALE / 2 - cameraX;
+    const int16_t top = static_cast<int16_t>(p.y + hud.sink) - destH;
+    drawScaled(d, left, top, artW, artH, art, !p.facingRight, destH,
+               BIRD_SCALE);
+    if (hud.hp < PLAYER_MAX_HP) {
+      drawBandage(d, art, artW, left, top, !p.facingRight);
+    }
   }
   // Ready to be set down: held out in front of the bird instead.
   for (const auto& it : items) {
@@ -1500,29 +2072,30 @@ void drawFrame(TFT_eSPI& d, const Player& p, const Gorilla* gorillas,
     drawHeart(d, d.width() - 14 * (PLAYER_MAX_HP - i) - 2, 4,
               i < hud.hp ? TFT_RED : 0x4208);
   }
-  // Golden eggs collected, under the hearts.
-  if (level->goldCount > 0) {
-    char eggText[12];
-    snprintf(eggText, sizeof(eggText), "%d/%d", goldCount, level->goldCount);
-    d.setTextFont(1);
-    d.setTextSize(1);
-    d.setTextDatum(TR_DATUM);
-    d.setTextColor(TFT_WHITE, TFT_BLACK);
-    d.drawString(eggText, d.width() - 4, 22);
-    // drawScaled takes world y, so add the camera offset back.
-    drawScaled(d, d.width() - 22 - d.textWidth(eggText), 18 + gCameraY, 16, 16,
-               sfbGoldEgg, false, EGG_SIZE, 1);
+  // The level's golden eggs, under the hearts: dark until each is collected.
+  // They are in the order they lie in the level, left to right.
+  if (hud.goldSlots > 0 && sfbGoldEgg != nullptr) {
+    uint16_t dark[EGG_SIZE * EGG_SIZE];
+    darkenTile(sfbGoldEgg, dark);
+    for (uint8_t i = 0; i < hud.goldSlots; ++i) {
+      // drawScaled takes world y, so add the camera offset back.
+      drawScaled(d, d.width() - 2 - 15 * (hud.goldSlots - i), 18 + gCameraY, 16,
+                 16, (hud.goldMask >> i) & 1 ? sfbGoldEgg : dark, false,
+                 EGG_SIZE, 1);
+    }
   }
-  // Infinity eggs: only how many have been found.
+  // Infinity eggs, left of the golden ones: only how many have been found.
   if (infinityCount > 0) {
     char countText[6];
     snprintf(countText, sizeof(countText), "%d", infinityCount);
     d.setTextFont(1);
     d.setTextSize(1);
     d.setTextDatum(TR_DATUM);
-    d.setTextColor(TFT_WHITE, TFT_BLACK);
-    d.drawString(countText, d.width() - 4, 40);
-    drawScaled(d, d.width() - 22 - d.textWidth(countText), 36 + gCameraY, 16, 16,
+    d.setTextColor(TFT_WHITE);
+    const int16_t right =
+        d.width() - 4 - (hud.goldSlots > 0 ? 15 * hud.goldSlots + 2 : 0);
+    d.drawString(countText, right, 22);
+    drawScaled(d, right - 17 - d.textWidth(countText), 18 + gCameraY, 16, 16,
                sfbInfinityEgg, false, EGG_SIZE, 1);
   }
   // Coins collected.
@@ -1532,9 +2105,10 @@ void drawFrame(TFT_eSPI& d, const Player& p, const Gorilla* gorillas,
     d.setTextFont(1);
     d.setTextSize(1);
     d.setTextDatum(TR_DATUM);
-    d.setTextColor(TFT_WHITE, TFT_BLACK);
-    d.drawString(coinText, d.width() - 4, 58);
-    drawScaled(d, d.width() - 22 - d.textWidth(coinText), 54 + gCameraY, 16, 16,
+    d.setTextColor(TFT_WHITE);
+    const int16_t right = d.width() - 14 * PLAYER_MAX_HP - 6;  // by the hearts
+    d.drawString(coinText, right, 6);
+    drawScaled(d, right - 17 - d.textWidth(coinText), 2 + gCameraY, 16, 16,
                sfbCoin, false, 16, 1);
   }
   // Lives left (top left).
@@ -1544,7 +2118,7 @@ void drawFrame(TFT_eSPI& d, const Player& p, const Gorilla* gorillas,
     d.setTextFont(1);
     d.setTextSize(1);
     d.setTextDatum(TL_DATUM);
-    d.setTextColor(TFT_WHITE, TFT_BLACK);
+    d.setTextColor(TFT_WHITE);
     d.drawString(livesText, 4, 4);
   }
   const int16_t barY = 16;
@@ -1552,6 +2126,11 @@ void drawFrame(TFT_eSPI& d, const Player& p, const Gorilla* gorillas,
     d.fillRect(4, barY, 42, 8, TFT_BLACK);
     d.drawRect(4, barY, 42, 8, TFT_WHITE);
     d.fillRect(6, barY + 2, 38 * hud.speedLeftMs / BOOST_MS, 4, TFT_CYAN);
+  }
+  if (hud.timeLeftMs > 0) {  // under the speed bar
+    d.fillRect(4, barY + 10, 42, 8, TFT_BLACK);
+    d.drawRect(4, barY + 10, 42, 8, TFT_WHITE);
+    d.fillRect(6, barY + 12, 38 * hud.timeLeftMs / BOOST_MS, 4, TFT_YELLOW);
   }
 
   // Timers (top center): this level, and the whole run.
@@ -1596,6 +2175,13 @@ void initGorillas(Gorilla* g, int16_t screenH) {
     const float y = static_cast<float>(spawnY(row, screenH));
     g[i] = {x, y, 0, x, static_cast<int8_t>(i % 2 == 0 ? 1 : -1),
             level->gorillas[i][2] != 0, true, y, row};
+    // Drawn on top of another in the map: it starts on that one's head.
+    for (uint8_t j = 0; j < i; ++j) {
+      if (level->gorillas[j][0] == col && level->gorillas[j][1] == row - 1) {
+        g[i].carrier = j + 1;
+        g[i].y = g[i].groundY = g[j].y - GORILLA_H;
+      }
+    }
   }
 }
 
@@ -1610,6 +2196,22 @@ bool boxAt(int16_t col, int16_t row, int16_t screenH) {
   return false;
 }
 
+// While floating, enemies have a smaller bird to hit: its lower middle.
+constexpr float GLIDE_HIT_H = 16.0f;
+constexpr float GLIDE_HIT_INSET = 3.0f;  // off each side
+bool gGliding = false;  // floating this tick
+
+float enemyHitTop(const Player& p) {
+  const float height = boxHeight(p);
+  return p.y + BIRD_SINK - (gGliding ? min(height, GLIDE_HIT_H) : height);
+}
+
+float enemyHitInset() { return gGliding ? GLIDE_HIT_INSET : 0.0f; }
+
+bool enemyOverlapX(const Player& p, float x, float w) {
+  return p.x + PLAYER_W - enemyHitInset() > x && p.x + enemyHitInset() < x + w;
+}
+
 float gBirdPrevY = 0;   // the bird's y before this tick's movement
 bool gStomped = false;  // an enemy was stomped this tick
 
@@ -1620,11 +2222,267 @@ bool cameDownOn(const Player& p, float top) {
   return p.y > gBirdPrevY + 0.01f && gBirdPrevY + BIRD_SINK <= top + STOMP_REACH;
 }
 
-void stompBounce(Player& p) {
+float gStompApex = 0;  // how high a boost off the last stomp goes (world y)
+
+// The speed that takes the bird from where it is up to gStompApex.
+float stompBoostVelocity(const Player& p) {
+  // A jump at speed s rises s*s / (2 g) - s / 2 in whole ticks.
+  constexpr float JUMP_HEIGHT =
+      JUMP_VELOCITY * JUMP_VELOCITY / (2 * GRAVITY) + JUMP_VELOCITY / 2;
+  const float rise = max(0.0f, p.y - gStompApex);
+  static_assert(JUMP_HEIGHT > 0, "a jump goes up");
+  return -(GRAVITY / 2 + sqrtf(GRAVITY * GRAVITY / 4 + 2 * GRAVITY * rise));
+}
+
+// Bounce off an enemy whose feet are at `feet`.
+void stompBounce(Player& p, float feet) {
+  constexpr float JUMP_HEIGHT =
+      JUMP_VELOCITY * JUMP_VELOCITY / (2 * GRAVITY) + JUMP_VELOCITY / 2;
+  gStompApex = feet - TILE - JUMP_HEIGHT;
   p.vy = STOMP_BOUNCE;
   p.onGround = false;
   gStomped = true;
   audioPlayTone(990, 30);
+}
+
+bool bodyBlocked(float x, float y, int16_t w, int16_t h, ArrowDir moving,
+                 int16_t screenH);
+const Item* cardboardAt(float x, float y, int16_t s, const Item* self);
+
+// Whether a rat stepping to nextX would walk into a gorilla's side.
+bool gorillaInRatsWay(const Gorilla* gorillas, const Rat& r, float nextX) {
+  for (uint8_t i = 0; i < MAX_GORILLAS; ++i) {
+    const Gorilla& g = gorillas[i];
+    if (!g.alive || nextX + RAT_W <= g.x || nextX >= g.x + GORILLA_W ||
+        r.y <= g.groundY - GORILLA_H || r.y - RAT_H >= g.groundY - 1.0f) {
+      continue;
+    }
+    if ((g.x + GORILLA_W / 2.0f > r.x + RAT_W / 2.0f) == (nextX > r.x)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+// A gorilla stepping to nextX shoves the cardboard boxes, loose keys and rats
+// in its way along ahead of it. False, moving nothing, if one of them cannot go.
+bool gorillaPush(const Gorilla& a, float nextX, int16_t screenH) {
+  if (nextX == a.x) return true;
+  const bool right = nextX > a.x;
+  const ArrowDir way = right ? ARROW_RIGHT : ARROW_LEFT;
+  // Judged from the ground, so a little hop does not step over anything.
+  const auto inWay = [&](float x, float y, int16_t w, int16_t h) {
+    return y > a.groundY - GORILLA_H && y - h < a.groundY - 1.0f &&
+           x + w > nextX && x < nextX + GORILLA_W &&
+           (x + w / 2.0f > nextX + GORILLA_W / 2.0f) == right;
+  };
+  const auto ahead = [&](int16_t w) {
+    return right ? nextX + GORILLA_W : nextX - w;
+  };
+  const auto pushable = [&](const Item& it) {
+    return it.state == ItemState::Free && it.kind == ItemKind::Cardboard &&
+           !it.thrown && inWay(it.x, it.y, CARDBOARD_SIZE, CARDBOARD_SIZE);
+  };
+  const auto loose = [&](const Key& k) {
+    return k.active && k.rat == 0 && inWay(k.x, k.y, KEY_W, KEY_H);
+  };
+  const auto shoved = [&](const Rat& r) {
+    return r.active && inWay(r.x, r.y, RAT_W, RAT_H);
+  };
+
+  for (const auto& it : items) {
+    if (!pushable(it)) continue;
+    const float to = ahead(CARDBOARD_SIZE);
+    const Item* other = cardboardAt(to, it.y, CARDBOARD_SIZE, &it);
+    if (bodyBlocked(to, it.y, CARDBOARD_SIZE, CARDBOARD_SIZE, way, screenH) ||
+        (other != nullptr &&
+         other != cardboardAt(it.x, it.y, CARDBOARD_SIZE, &it))) {
+      return false;
+    }
+  }
+  for (const auto& k : keys) {
+    if (loose(k) && bodyBlocked(ahead(KEY_W), k.y, KEY_W, KEY_H, way, screenH)) {
+      return false;
+    }
+  }
+  for (const auto& r : rats) {
+    if (shoved(r) &&
+        bodyBlocked(ahead(RAT_W), r.y, RAT_W, RAT_H, way, screenH)) {
+      return false;
+    }
+  }
+  for (auto& r : rats) {
+    if (shoved(r)) r.x = ahead(RAT_W);
+  }
+  for (auto& it : items) {
+    if (!pushable(it)) continue;
+    it.x = ahead(CARDBOARD_SIZE);
+    it.vx = 0;
+  }
+  for (auto& k : keys) {
+    if (!loose(k)) continue;
+    k.x = ahead(KEY_W);
+    k.vx = 0;
+  }
+  return true;
+}
+
+// ---- Stacks of gorillas -----------------------------------------------------
+// Gorillas stand on each other like cardboard boxes: the bottom one walks and
+// hops, and the ones above ride it.
+
+// True if a tile or box is anywhere in the w x h area with its bottom at y.
+bool areaFilled(float x, float y, int16_t w, int16_t h, int16_t screenH) {
+  for (int16_t col = columnAt(x); col <= columnAt(x + w - 0.01f); ++col) {
+    for (int16_t row = 0; row < MAX_ROWS; ++row) {
+      if (rowTop(row, screenH) < y - 1.0f && rowBottom(row, screenH) > y - h &&
+          (solidTile(col, row) || boxAt(col, row, screenH))) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+// A box or key (a block wide, left side x, bottom y) with its middle over a
+// one-block hole lines up with it, so that it drops in. True if it did.
+bool slipIntoHole(float& x, float y, int16_t screenH) {
+  const int16_t col = columnAt(x + TILE / 2.0f);
+  if (fabsf(x - col * TILE) < 0.01f) return false;  // lined up already
+  const auto ground = [&](int16_t c) {
+    const float top = surfaceBelow(c * TILE, TILE, y, 4.0f, screenH);
+    return top >= 0 && top < y + 4.0f;
+  };
+  const auto side = [&](int16_t c) {
+    return ground(c) || areaFilled(c * TILE, y, TILE, TILE, screenH);
+  };
+  if (ground(col) || !side(col - 1) || !side(col + 1)) return false;
+  x = col * TILE;
+  return true;
+}
+
+// The same for a gorilla standing or sliding over a hole that has a floor: it
+// still never steps into a bottomless one.
+void gorillaIntoHole(Gorilla& a, int16_t screenH) {
+  const int16_t col = columnAt(a.x + GORILLA_W / 2.0f);
+  const int16_t under = a.homeRow - 1;
+  const auto filled = [&](int16_t c, int16_t row) {
+    return solidTile(c, row) || boxAt(c, row, screenH);
+  };
+  if (filled(col, under) || filled(col, a.homeRow) ||
+      !(filled(col - 1, under) || filled(col - 1, a.homeRow)) ||
+      !(filled(col + 1, under) || filled(col + 1, a.homeRow))) {
+    return;
+  }
+  for (int16_t row = under - 1; row >= 0; --row) {
+    if (!filled(col, row)) continue;
+    a.x = col * TILE - GORILLA_INSET;
+    a.falling = true;
+    a.vy = 0;
+    a.knockVx = 0;
+    return;
+  }
+}
+
+// How many gorillas are piled on gorilla i.
+uint8_t gorillasAbove(const Gorilla* g, uint8_t i, uint8_t depth = 0) {
+  uint8_t most = 0;
+  for (uint8_t j = 0; j < MAX_GORILLAS && depth < MAX_GORILLAS; ++j) {
+    if (j != i && g[j].alive && g[j].carrier == i + 1) {
+      most = max<uint8_t>(most, 1 + gorillasAbove(g, j, depth + 1));
+    }
+  }
+  return most;
+}
+
+void dropGorilla(Gorilla& a) {
+  a.carrier = 0;
+  a.falling = true;
+  a.vy = 0;
+  a.knockVx = 0;
+}
+
+// A thrown box knocks gorilla i off whatever it stands on, and those on it
+// drop. With a block right above its head it cannot pop up: it is shoved one
+// block along instead.
+void knockGorilla(Gorilla* g, uint8_t i, float vx, int16_t screenH) {
+  for (uint8_t j = 0; j < MAX_GORILLAS; ++j) {
+    if (g[j].alive && g[j].carrier == i + 1) dropGorilla(g[j]);
+  }
+  Gorilla& a = g[i];
+  const int16_t above =
+      static_cast<int16_t>(floorf((screenH - (a.y - 2)) / TILE)) + 1;
+  bool ceiling = false;
+  for (int16_t col = columnAt(a.x + GORILLA_INSET);
+       col <= columnAt(a.x + GORILLA_INSET + GORILLA_BODY - 0.01f); ++col) {
+    if (solidTile(col, above) || boxAt(col, above, screenH)) ceiling = true;
+  }
+  dropGorilla(a);  // it lands again at once if there is still ground under it
+  a.stun = STUN_TICKS;
+  if (!ceiling) {
+    a.vy = -3.0f;
+    a.knockVx = vx;
+    return;
+  }
+  const float x = a.x + (vx > 0 ? TILE : -TILE);
+  if (x >= 0 && x + GORILLA_W <= worldW() &&
+      !areaFilled(x + GORILLA_INSET, a.y, GORILLA_BODY, GORILLA_BODY,
+                  screenH)) {
+    a.x = x;
+  }
+}
+
+// One tick through the air, until it lands on a gorilla or on the ground.
+void fallGorilla(Gorilla* g, uint8_t i, int16_t screenH) {
+  Gorilla& a = g[i];
+  a.vy = min(a.vy + GRAVITY, MAX_FALL);
+  if (a.knockVx != 0) {
+    const float x = a.x + a.knockVx;
+    if (x >= 0 && x + GORILLA_W <= worldW() &&
+        !areaFilled(x + GORILLA_INSET, a.y, GORILLA_BODY, GORILLA_BODY,
+                    screenH)) {
+      a.x = x;
+    } else {
+      a.knockVx = 0;
+    }
+  }
+  const float prevY = a.y;
+  a.y += a.vy;
+  if (a.vy < 0) return;
+  for (uint8_t j = 0; j < MAX_GORILLAS; ++j) {
+    const Gorilla& o = g[j];
+    const float head = o.y - GORILLA_H;
+    if (j == i || !o.alive || o.falling || o.knockVx != 0 ||
+        prevY > head + 1.0f || a.y < head ||
+        fabsf(o.x - a.x) > GORILLA_W / 2.0f) {
+      continue;
+    }
+    a.carrier = j + 1;
+    a.rideDx = a.x - o.x;
+    a.y = a.groundY = head;
+    a.vy = 0;
+    a.falling = false;
+    return;
+  }
+  // The highest tile or box under it that it has not already fallen past.
+  const int16_t left = columnAt(a.x + GORILLA_INSET);
+  const int16_t right =
+      columnAt(a.x + GORILLA_INSET + GORILLA_BODY - 0.01f);
+  for (int16_t row = MAX_ROWS - 1; row >= 0; --row) {
+    const float top = rowTop(row, screenH);
+    if (top < prevY - 4.0f || top > a.y) continue;
+    if (!solidTile(left, row) && !boxAt(left, row, screenH) &&
+        !solidTile(right, row) && !boxAt(right, row, screenH)) {
+      continue;
+    }
+    a.y = a.groundY = top;
+    a.homeRow = row + 1;
+    a.homeX = a.x;  // it patrols around where it landed
+    a.vy = 0;
+    a.falling = false;
+    return;
+  }
+  if (a.y > screenH + FALL_RESET_DEPTH) a.alive = false;
 }
 
 void updateGorillas(Gorilla* g, Player& p, int16_t screenH) {
@@ -1633,70 +2491,112 @@ void updateGorillas(Gorilla* g, Player& p, int16_t screenH) {
     Gorilla& a = g[i];
     if (!a.alive) continue;
     const float wasY = a.y;
-    float nextX = a.x;
     const bool stunned = a.stun > 0;
-    if (stunned) {
-      --a.stun;
-      nextX = constrain(a.x + a.knockVx, 0.0f,
-                        static_cast<float>(worldW() - GORILLA_W));
-      slowKnock(a.knockVx);
-    } else if (a.red) {
-      const float dx = playerX - (a.x + GORILLA_W / 2.0f);
-      if (dx > CHASE_SPEED) {
-        nextX += CHASE_SPEED;
-      } else if (dx < -CHASE_SPEED) {
-        nextX -= CHASE_SPEED;
+    if (a.carrier != 0) {
+      const Gorilla& under = g[a.carrier - 1];
+      const float x = under.x + a.rideDx;
+      const float y = under.y - GORILLA_H;
+      if (under.alive && !under.falling && fabsf(x - a.x) <= 8.0f &&
+          fabsf(y - a.y) <= 8.0f) {
+        a.x = x;
+        a.y = a.groundY = y;
+        a.vy = 0;
+        if (stunned && !gTimeStopped) --a.stun;
+      } else if (!gTimeStopped) {
+        dropGorilla(a);  // what it stood on is gone
+      }
+    }
+    if (a.carrier != 0) {
+      // riding: nothing more to do
+    } else if (a.falling) {
+      if (!gTimeStopped) {
+        if (stunned) --a.stun;
+        fallGorilla(g, i, screenH);
+        if (!a.alive) continue;
       }
     } else {
-      nextX += a.dir * PATROL_SPEED;
-      if (nextX > a.homeX + PATROL_RANGE) a.dir = -1;
-      if (nextX < a.homeX - PATROL_RANGE) a.dir = 1;
-    }
-    // Gorillas never step into a pit or up onto a platform: both feet-edges
-    // must stay over ground at their home level.
-    const int16_t leftCol = columnAt(nextX);
-    const int16_t rightCol = columnAt(nextX + GORILLA_W - 0.01f);
-    const auto support = [&](int16_t col) {
-      return solidTile(col, a.homeRow - 1) ||
-             boxAt(col, a.homeRow - 1, screenH);
-    };
-    if (support(leftCol) && support(rightCol) &&
-        !solidTile(leftCol, a.homeRow) && !solidTile(rightCol, a.homeRow) &&
-        !boxAt(leftCol, a.homeRow, screenH) &&
-        !boxAt(rightCol, a.homeRow, screenH)) {
-      a.x = nextX;
-    } else if (!a.red && !stunned) {
-      a.dir = -a.dir;
-    }
+      float nextX = a.x;
+      const uint8_t tall = gorillasAbove(g, i);
+      if (gTimeStopped) {
+        // Frozen where it is.
+      } else if (stunned) {
+        --a.stun;
+        nextX = constrain(a.x + a.knockVx, 0.0f,
+                          static_cast<float>(worldW() - GORILLA_W));
+        slowKnock(a.knockVx);
+      } else if (a.red) {
+        const float dx = playerX - (a.x + GORILLA_W / 2.0f);
+        if (dx > CHASE_SPEED) {
+          nextX += CHASE_SPEED;
+        } else if (dx < -CHASE_SPEED) {
+          nextX -= CHASE_SPEED;
+        }
+      } else {
+        nextX += a.dir * PATROL_SPEED;
+        if (nextX > a.homeX + PATROL_RANGE) a.dir = -1;
+        if (nextX < a.homeX - PATROL_RANGE) a.dir = 1;
+      }
+      // Gorillas never step into a pit or up onto a platform: both feet-edges
+      // must stay over ground at their home level.
+      const int16_t leftCol = columnAt(nextX);
+      const int16_t rightCol = columnAt(nextX + GORILLA_W - 0.01f);
+      const auto support = [&](int16_t col) {
+        return solidTile(col, a.homeRow - 1) ||
+               boxAt(col, a.homeRow - 1, screenH);
+      };
+      if (!gTimeStopped && support(leftCol) && support(rightCol) &&
+          !solidTile(leftCol, a.homeRow) && !solidTile(rightCol, a.homeRow) &&
+          !boxAt(leftCol, a.homeRow, screenH) &&
+          !boxAt(rightCol, a.homeRow, screenH) &&
+          (tall == 0 || !areaFilled(nextX, a.groundY - GORILLA_H, GORILLA_W,
+                                    tall * GORILLA_H, screenH)) &&
+          gorillaPush(a, nextX, screenH)) {
+        a.x = nextX;
+      } else if (!gTimeStopped && stunned && a.knockVx != 0 &&
+                 !support(columnAt(nextX + GORILLA_W / 2.0f)) &&
+                 !areaFilled(nextX + GORILLA_INSET, a.y, GORILLA_BODY,
+                             GORILLA_BODY, screenH)) {
+        a.x = nextX;
+        a.falling = true;
+        a.vy = 0;
+        continue;
+      } else if (!gTimeStopped && !a.red && !stunned) {
+        a.dir = -a.dir;
+      }
 
-    if (!stunned && a.y >= a.groundY && a.vy >= 0 &&
-        random(GORILLA_HOP_ONE_IN) == 0) {
-      a.vy = GORILLA_HOP_VELOCITY;
-    }
-    a.vy += GRAVITY;
-    a.y += a.vy;
-    if (a.y >= a.groundY) {
-      a.y = a.groundY;
-      a.vy = 0;
+      if (!gTimeStopped) {
+        if (!stunned && a.y >= a.groundY && a.vy >= 0 &&
+            random(GORILLA_HOP_ONE_IN) == 0) {
+          a.vy = GORILLA_HOP_VELOCITY;
+        }
+        a.vy += GRAVITY;
+        a.y += a.vy;
+        if (a.y >= a.groundY) {
+          a.y = a.groundY;
+          a.vy = 0;
+          gorillaIntoHole(a, screenH);
+        }
+      }
     }
 
     // Stomp: landing on a gorilla's head from above kills it and bounces.
     const float feet = p.y + BIRD_SINK;
     const float headTop = a.y - GORILLA_H + GORILLA_SINK;
-    const bool overlapX = p.x + PLAYER_W > a.x && p.x < a.x + GORILLA_W;
+    const bool overlapX = enemyOverlapX(p, a.x, GORILLA_W);
     // A hopping gorilla may have risen into the bird, so its old head counts.
     const float wasHeadTop = wasY - GORILLA_H + GORILLA_SINK;
     if (overlapX && feet >= headTop &&
         cameDownOn(p, max(headTop, wasHeadTop))) {
       a.alive = false;
-      stompBounce(p);
+      stompBounce(p, a.y);
       continue;
     }
 
     // Any other bump pushes the player away from the gorilla.
-    const float playerTop = feet - (p.ducking ? DUCK_H : PLAYER_H);
+    const float playerTop = enemyHitTop(p);
     const float gorillaBottom = a.y + GORILLA_SINK;
-    if (!stunned && overlapX && feet > headTop && playerTop < gorillaBottom) {
+    if (!stunned && !gTimeStopped && overlapX && feet > headTop &&
+        playerTop < gorillaBottom) {
       const bool pushRight =
           p.x + PLAYER_W / 2.0f >= a.x + GORILLA_W / 2.0f;
       const float beforePush = p.x;
@@ -1733,7 +2633,6 @@ void initObjects(int16_t screenH) {
   for (auto& taken : infinityTaken) taken = false;
   infinityCount = 0;
   for (auto& taken : coinTaken) taken = false;
-  coinCount = 0;
   for (auto& taken : greenTaken) taken = false;
   for (uint16_t i = 0; i < SPECIAL_SLOTS; ++i) {
     eggs[i] = {EggState::None, 0, 0, 0, 0, 0, false, EggKind::Red};
@@ -1745,23 +2644,32 @@ void initObjects(int16_t screenH) {
       const int16_t* spawn = level->boxes[i];
       boxes[i] = {spawn[0], static_cast<int16_t>(screenH - spawn[1] - BOX_SIZE),
                   BOX_SIZE, BOX_SIZE,
-                  spawn[2] == 3   ? BoxKind::Coin
+                  spawn[2] < 0    ? BoxKind::Hidden
+                  : spawn[2] == 3 ? BoxKind::Coin
                   : spawn[2] == 2 ? BoxKind::Bean
                   : spawn[2]    ? BoxKind::Mystery
                                 : BoxKind::Plain,
-                  false, false, 0, 0};
-      if (boxes[i].kind != BoxKind::Plain) boxes[i].slot = specials++;
+                  spawn[2] < 0, false, 0, 0};
+      if (spawn[2] > 0) boxes[i].slot = specials++;
     } else {
       boxes[i] = {0, 0, BOX_SIZE, BOX_SIZE, BoxKind::Plain, true, false, 0};
     }
   }
-  // Eggs and rats placed in the map take the slots after the boxes'.
+  // Eggs, rats and beans placed in the map take the slots after the boxes'.
+  for (auto& k : keys) k.active = false;
+  uint8_t placedKeys = 0;
   for (uint16_t i = 0; i < level->looseCount; ++i) {
     const int16_t col = level->loose[i][0];
     const float bottom = spawnY(level->loose[i][1], screenH);
-    const int16_t type = level->loose[i][2];  // red, blue, rotten, rat
+    // red, blue, rotten, rat, watch, bean, key
+    const int16_t type = level->loose[i][2];
     const uint16_t slot = specials++;
-    if (type == 3) {
+    if (type == 6) {
+      const float x = col * TILE + (TILE - KEY_W) / 2.0f;
+      keys[placedKeys++] = {true, x, bottom, 0, x, bottom};
+    } else if (type == 5) {
+      beans[slot] = {BeanState::Free, col, bottom, 0, bottom, false, 0};
+    } else if (type == 3) {
       rats[slot] = {true, col * TILE + (TILE - RAT_W) / 2.0f, bottom, 0, false};
       rats[slot].asleep = true;
     } else {
@@ -1773,7 +2681,9 @@ void initObjects(int16_t screenH) {
                     bottom,
                     0,
                     type == 2,
-                    type == 1 ? EggKind::Blue : EggKind::Red};
+                    type == 1   ? EggKind::Blue
+                    : type == 4 ? EggKind::Watch
+                                : EggKind::Red};
     }
   }
   // Nests: bottom on the ground, centered over their column.
@@ -1798,6 +2708,20 @@ void initObjects(int16_t screenH) {
                 static_cast<float>(spawnY(level->frogs[i][1], screenH)),
                 0, false, false, 0, 0, 0, frogX, frogX, 0};
   }
+  for (auto& b : blasts) b.life = 0;
+  for (auto& column : gOpened) column = 0;
+  gKeysOwed = 0;
+  for (uint8_t i = 0; i < MAGE_MAX; ++i) {
+    mages[i] = {};
+    if (i >= level->mageCount) continue;
+    mages[i].active = true;
+    mages[i].x = level->mages[i][0] * TILE + (TILE - MAGE_W) / 2.0f;
+    mages[i].y = static_cast<float>(spawnY(level->mages[i][1], screenH));
+    mages[i].state = MageState::Here;
+    mages[i].timer = MAGE_STAY_TICKS;
+    mages[i].shotWait = MAGE_FIRST_SHOT_TICKS;
+    mages[i].hasKey = level->mages[i][2] != 0;
+  }
   for (uint8_t i = 0; i < FOX_MAX; ++i) {
     if (i >= level->foxCount) {
       foxes[i] = {false, 0, 0, 0, 0, FoxState::Idle, 0, false};
@@ -1811,7 +2735,7 @@ void initObjects(int16_t screenH) {
 }
 
 void hurtPlayer(Player& p, Status& st, uint32_t now, float fromX) {
-  if (now < st.invulnUntil) return;
+  if (gTimeStopped || now < st.invulnUntil) return;
   --st.hp;
   st.invulnUntil = now + INVULN_MS;
   const bool pushRight = p.x + PLAYER_W / 2.0f >= fromX;
@@ -1827,13 +2751,13 @@ void hurtPlayer(Player& p, Status& st, uint32_t now, float fromX) {
 bool touchEnemy(Player& p, Status& st, uint32_t now, float x, float y,
                 float w, float h, bool stunned, float rose = 0) {
   const float top = y - h;
-  const float pTop = p.y - boxHeight(p);
+  const float pTop = enemyHitTop(p);
   const float pBottom = p.y + BIRD_SINK;
-  const bool overlapX = p.x + PLAYER_W > x && p.x < x + w;
+  const bool overlapX = enemyOverlapX(p, x, w);
   if (!overlapX || pBottom < top || pTop > y) return false;
   // An enemy that rose into the bird is judged by where its head was.
   if (cameDownOn(p, top + rose)) {
-    stompBounce(p);
+    stompBounce(p, y);
     return true;
   }
   if (!stunned) hurtPlayer(p, st, now, x + w / 2.0f);
@@ -1855,11 +2779,21 @@ void slideKnocked(float& x, float y, float w, float& vx, int16_t screenH) {
 }
 
 // What an egg or coin out of a box does for the player.
-void takeEgg(EggKind kind, Status& st, uint32_t now) {
-  if (kind == EggKind::Coin) {
+void takeEgg(EggKind kind, Status& st, uint32_t now, uint8_t gold) {
+  if (kind == EggKind::Gold) {
+    if (gold < level->goldCount && !goldTaken[gold]) {
+      goldTaken[gold] = true;
+      ++goldCount;
+    }
+  } else if (kind == EggKind::Infinity) {
+    ++infinityCount;
+  } else if (kind == EggKind::Coin) {
     ++coinCount;
   } else if (kind == EggKind::Blue) {
     st.speedBoostUntil = now + BOOST_MS;
+  } else if (kind == EggKind::Watch) {
+    st.timeStopUntil = now + BOOST_MS;  // as long as a blue egg
+    gTimeStopped = true;
   } else if (kind == EggKind::Green) {
     ++st.lives;
   } else {
@@ -1882,40 +2816,50 @@ bool frogBlocked(float x, float y, int16_t screenH) {
   return false;
 }
 
-// Starts a sitting frog darting 1 or 2 blocks sideways, or back home if it is
-// away. It only goes where there is level ground and nothing in the way; false
-// if there is nowhere to go.
-bool frogDash(Frog& f, int16_t screenH) {
-  const auto canReach = [&](float to) {
-    const float ground = surfaceBelow(to, FROG_W, f.y, 4.0f, screenH);
-    if (ground < 0 || ground - f.y >= 4) return false;
-    const float step = to > f.x ? 4.0f : -4.0f;
-    for (float x = f.x; fabsf(to - x) > 4.0f; x += step) {
-      if (frogBlocked(x + step, f.y, screenH)) return false;
-    }
-    return !frogBlocked(to, f.y, screenH);
-  };
-
-  float to = f.homeX;
-  bool found = fabsf(f.x - f.homeX) > 2.0f && canReach(to);
-  if (!found) {
-    const float side = random(2) == 0 ? -1.0f : 1.0f;
-    const int blocks = random(1, 3);
-    // The picked way and distance first, then what else there is.
-    const float tries[] = {side * blocks, -side * blocks, side, -side};
-    for (const float t : tries) {
-      to = f.x + t * TILE;
-      if (canReach(to)) {
-        found = true;
-        break;
-      }
-    }
-    if (found) f.homeX = f.x;
+// True if a frog can dart along the ground to x `to`: level ground there and
+// nothing in the way.
+bool frogCanDash(const Frog& f, float to, int16_t screenH) {
+  const float ground = surfaceBelow(to, FROG_W, f.y, 4.0f, screenH);
+  if (ground < 0 || ground - f.y >= 4) return false;
+  const float step = to > f.x ? 4.0f : -4.0f;
+  for (float x = f.x; fabsf(to - x) > 4.0f; x += step) {
+    if (frogBlocked(x + step, f.y, screenH)) return false;
   }
-  if (!found) return false;
+  return !frogBlocked(to, f.y, screenH);
+}
+
+// Starts one dart of a block (less if home is nearer) toward `side`, -1 or 1.
+// False if it cannot go that way.
+bool frogDart(Frog& f, float side, int16_t screenH) {
+  float to = f.x + side * TILE;
+  if ((f.homeX - f.x) * side > 0 && fabsf(f.homeX - f.x) < TILE) to = f.homeX;
+  if (!frogCanDash(f, to, screenH)) return false;
   f.targetX = to;
-  f.dashVx = to > f.x ? FROG_DASH_SPEED : -FROG_DASH_SPEED;
-  f.facingRight = to > f.x;
+  f.dashVx = side * FROG_DASH_SPEED;
+  f.facingRight = side > 0;
+  return true;
+}
+
+// Starts a sitting frog on its two darts: back toward home if it is away,
+// otherwise whichever way has more room. False if there is nowhere to go.
+bool frogDash(Frog& f, int16_t screenH) {
+  float side;
+  if (fabsf(f.x - f.homeX) > 2.0f) {
+    side = f.homeX > f.x ? 1.0f : -1.0f;
+  } else {
+    f.homeX = f.x;
+    side = random(2) == 0 ? -1.0f : 1.0f;
+    if (!frogCanDash(f, f.x + side * 2 * TILE, screenH) &&
+        (frogCanDash(f, f.x - side * 2 * TILE, screenH) ||
+         !frogCanDash(f, f.x + side * TILE, screenH))) {
+      side = -side;
+    }
+  }
+  if (!frogDart(f, side, screenH)) {
+    f.homeX = f.x;  // the way back is shut: this is home now
+    return false;
+  }
+  f.dashesLeft = 1;
   return true;
 }
 
@@ -1923,6 +2867,12 @@ void updateFrogs(Player& p, Status& st, uint32_t now, int16_t screenH) {
   const float playerX = p.x + PLAYER_W / 2.0f;
   for (auto& f : frogs) {
     if (!f.active) continue;
+    if (gTimeStopped) {
+      if (touchEnemy(p, st, now, f.x, f.y, FROG_W, FROG_H, true)) {
+        f.active = false;
+      }
+      continue;
+    }
     const float dx = playerX - (f.x + FROG_W / 2.0f);
     const float prevY = f.y;
     if (f.stun > 0) {
@@ -1930,15 +2880,30 @@ void updateFrogs(Player& p, Status& st, uint32_t now, int16_t screenH) {
       slideKnocked(f.x, f.y, FROG_W, f.knockVx, screenH);
       f.homeX = f.x;  // knocked somewhere new
       f.dashVx = 0;
+      f.dashesLeft = 0;
     } else if (f.dashVx != 0) {
       const float left = f.targetX - f.x;
       const bool arrives = fabsf(left) <= FROG_DASH_SPEED;
       const float nextX = f.x + (arrives ? left : f.dashVx);
+      const float side = f.dashVx > 0 ? 1.0f : -1.0f;
       if (frogBlocked(nextX, f.y, screenH)) {
         f.dashVx = 0;
+        f.dashesLeft = 0;
       } else {
         f.x = nextX;
-        if (arrives) f.dashVx = 0;
+        if (arrives) {
+          f.dashVx = 0;
+          f.dashGap = FROG_DASH_GAP;
+          f.facingRight = side > 0;  // the second dart goes the same way
+        }
+      }
+    } else if (f.dashesLeft > 0 && !f.airborne) {
+      if (f.dashGap > 0) {
+        --f.dashGap;
+      } else {
+        --f.dashesLeft;
+        // No room: the second dart is dropped.
+        frogDart(f, f.facingRight ? 1.0f : -1.0f, screenH);
       }
     }
 
@@ -1963,13 +2928,15 @@ void updateFrogs(Player& p, Status& st, uint32_t now, int16_t screenH) {
       f.airborne = true;
       f.wait = 0;
       f.dashVx = 0;
+      f.dashesLeft = 0;
     }
     if (f.y > screenH + FALL_RESET_DEPTH) {
       f.active = false;
       continue;
     }
 
-    const bool sitting = !f.airborne && f.stun == 0 && f.dashVx == 0;
+    const bool sitting = !f.airborne && f.stun == 0 && f.dashVx == 0 &&
+                         f.dashesLeft == 0;
     if (sitting && f.cooldown > 0) {
       --f.cooldown;
       f.facingRight = dx > 0;
@@ -2015,7 +2982,543 @@ void updateFrogs(Player& p, Status& st, uint32_t now, int16_t screenH) {
   }
 }
 
-bool updateObjects(Player& p, Status& st, uint32_t now, int16_t screenH) {
+// Moves a faded-out MagiCcoon to a random place near where it was: on ground,
+// with room for it, and not right on top of the bird. With no such place it
+// stays where it is.
+void teleportMage(Mage& m, const Player& p, int16_t screenH) {
+  const int16_t fromCol = columnAt(m.x + MAGE_W / 2.0f);
+  const int16_t fromRow = static_cast<int16_t>(lroundf((screenH - m.y) / TILE));
+  const float playerX = p.x + PLAYER_W / 2.0f;
+  float toX = m.x;
+  float toY = m.y;
+  int found = 0;
+  for (int16_t dc = -MAGE_JUMP_COLS; dc <= MAGE_JUMP_COLS; ++dc) {
+    if (abs(dc) < 2) continue;  // too close to look like a teleport
+    for (int16_t dr = -MAGE_JUMP_ROWS; dr <= MAGE_JUMP_ROWS; ++dr) {
+      const int16_t col = fromCol + dc;
+      const int16_t row = fromRow + dr;
+      if (row < 1 || row >= MAX_ROWS) continue;
+      if (!solidTile(col, row - 1) && !boxAt(col, row - 1, screenH)) continue;
+      const float x = col * TILE + (TILE - MAGE_W) / 2.0f;
+      const float y = static_cast<float>(spawnY(row, screenH));
+      if (x < 0 || x + MAGE_W > worldW()) continue;
+      const float away = fabsf(playerX - (x + MAGE_W / 2.0f));
+      if (away < 3 * TILE && fabsf(p.y - y) < 2 * TILE) continue;
+      // Never so far that it would stop noticing the bird.
+      if (away >= MAGE_RANGE_X || fabsf(p.y - y) >= MAGE_RANGE_Y) continue;
+      bool room = true;  // two tiles high, and as wide as the body
+      for (int16_t c = columnAt(x); c <= columnAt(x + MAGE_W - 0.01f); ++c) {
+        for (int16_t r = row; r <= row + 1; ++r) {
+          if (solidTile(c, r) || boxAt(c, r, screenH)) room = false;
+        }
+      }
+      // Each place found so far is equally likely to be the one kept.
+      if (room && random(++found) == 0) {
+        toX = x;
+        toY = y;
+      }
+    }
+  }
+  m.x = toX;
+  m.y = toY;
+  m.vy = 0;
+}
+
+// Starts a burst: its rings leave from the glow in front of the staff, all
+// along one line, aimed where the bird is now.
+void aimBurst(Mage& m, const Player& p) {
+  const float x = m.facingRight ? m.x + MAGE_W + 18 : m.x - 18;
+  const float y = m.y - 14;
+  const float dx = p.x + PLAYER_W / 2.0f - x;
+  const float dy = (enemyHitTop(p) + p.y) / 2.0f - y;
+  const float length = max(1.0f, sqrtf(dx * dx + dy * dy));
+  m.shotX = x;
+  m.shotY = y;
+  m.shotVx = dx / length * BLAST_SPEED;
+  m.shotVy = dy / length * BLAST_SPEED;
+  m.firing = MAGE_FIRE_TICKS;
+}
+
+// One ring of the burst.
+void fireBlast(const Mage& m) {
+  for (auto& b : blasts) {
+    if (b.life > 0) continue;
+    b = {m.shotX, m.shotY, m.shotVx, m.shotVy, BLAST_LIFE};
+    audioPlayTone(1244, 50);
+    return;
+  }
+}
+
+// Blasts fly through every block and item; only the bird stops one.
+void updateBlasts(Player& p, Status& st, uint32_t now) {
+  if (gTimeStopped) return;
+  constexpr float HALF = BLAST_HIT / 2.0f;
+  for (auto& b : blasts) {
+    if (b.life == 0) continue;
+    --b.life;
+    b.x += b.vx;
+    b.y += b.vy;
+    if (b.x < 0 || b.x > worldW()) {
+      b.life = 0;
+      continue;
+    }
+    if (enemyOverlapX(p, b.x - HALF, BLAST_HIT) &&
+        b.y + HALF > enemyHitTop(p) && b.y - HALF < p.y + BIRD_SINK) {
+      hurtPlayer(p, st, now, b.x - b.vx * 4);  // pushed the way it flew
+      b.life = 0;
+    }
+  }
+}
+
+void updateMages(Player& p, Status& st, uint32_t now, int16_t screenH) {
+  const float playerX = p.x + PLAYER_W / 2.0f;
+  for (auto& m : mages) {
+    if (!m.active) continue;
+    if (gTimeStopped) {
+      if (m.state == MageState::Here &&
+          touchEnemy(p, st, now, m.x, m.y, MAGE_W, MAGE_H, true)) {
+        m.active = false;
+      }
+      continue;
+    }
+    // Gravity, so it falls if its brick breaks.
+    if (m.state != MageState::Gone) {
+      const float prevY = m.y;
+      m.vy = min(m.vy + GRAVITY, MAX_FALL);
+      m.y += m.vy;
+      const float surface = surfaceBelow(m.x, MAGE_W, prevY, 4.0f, screenH);
+      if (surface >= 0 && m.y >= surface) {
+        m.y = surface;
+        m.vy = 0;
+      }
+      if (m.y > screenH + FALL_RESET_DEPTH) {
+        m.active = false;
+        continue;
+      }
+    }
+
+    if (m.stun > 0) {  // no blasts or teleporting while stunned
+      --m.stun;
+      m.firing = 0;  // and a burst under way is lost
+      slideKnocked(m.x, m.y, MAGE_W, m.knockVx, screenH);
+    } else {
+      const float dx = playerX - (m.x + MAGE_W / 2.0f);
+      switch (m.state) {
+        case MageState::Here:
+          // It only acts with the bird around, so it does not wander off
+          // from where the map put it before the bird gets there.
+          if (fabsf(dx) >= MAGE_RANGE_X || fabsf(p.y - m.y) >= MAGE_RANGE_Y) {
+            m.firing = 0;
+            break;
+          }
+          if (m.timer > 0) --m.timer;
+          if (m.shotWait > 0) --m.shotWait;
+          if (m.firing > 0) {  // it holds still until the burst is out
+            const int since = MAGE_FIRE_TICKS - m.firing - MAGE_CHARGE_TICKS;
+            if (since >= 0 && since % MAGE_BURST_GAP == 0 &&
+                since / MAGE_BURST_GAP < MAGE_BURST_SHOTS) {
+              fireBlast(m);
+            }
+            --m.firing;
+          } else if (m.timer == 0) {
+            m.state = MageState::FadeOut;
+            m.timer = MAGE_FADE_TICKS;
+            audioPlayTone(466, 60);
+          } else {
+            m.facingRight = dx > 0;
+            if (m.shotWait == 0) {
+              aimBurst(m, p);
+              // Longer than any visit, when this one gets no second burst.
+              m.shotWait = m.visits == MAGE_DOUBLE_EVERY - 1 ? MAGE_SHOT_TICKS
+                                                             : UINT8_MAX;
+            }
+          }
+          break;
+        case MageState::FadeOut:
+          if (--m.timer == 0) {
+            m.state = MageState::Gone;
+            m.timer = MAGE_GONE_TICKS;
+          }
+          break;
+        case MageState::Gone:
+          if (--m.timer == 0) {
+            teleportMage(m, p, screenH);
+            m.facingRight = playerX > m.x + MAGE_W / 2.0f;
+            m.state = MageState::FadeIn;
+            m.timer = MAGE_FADE_TICKS;
+            audioPlayTone(932, 60);
+          }
+          break;
+        case MageState::FadeIn:
+          if (--m.timer == 0) {
+            m.visits = (m.visits + 1) % MAGE_DOUBLE_EVERY;
+            m.state = MageState::Here;
+            m.timer = MAGE_STAY_TICKS;
+            m.shotWait = MAGE_FIRST_SHOT_TICKS;
+          }
+          break;
+      }
+    }
+
+    if (m.state == MageState::Here &&
+        touchEnemy(p, st, now, m.x, m.y, MAGE_W, MAGE_H, m.stun > 0)) {
+      m.active = false;
+    }
+  }
+  updateBlasts(p, st, now);
+}
+
+// Gorillas keep to one height, so one left on nothing gets a new one.
+void settleGorillas(Gorilla* gorillas, int16_t screenH) {
+  for (uint8_t i = 0; i < MAX_GORILLAS; ++i) {
+    Gorilla& g = gorillas[i];
+    if (!g.alive || g.carrier != 0 || g.falling) continue;
+    const int16_t under = g.homeRow - 1;
+    const int16_t left = columnAt(g.x);
+    const int16_t right = columnAt(g.x + GORILLA_W - 0.01f);
+    if (solidTile(left, under) || boxAt(left, under, screenH) ||
+        solidTile(right, under) || boxAt(right, under, screenH)) {
+      continue;
+    }
+    float surface = surfaceBelow(g.x, GORILLA_W, g.groundY, 4.0f, screenH);
+    if (surface < 0) surface = screenH + 2 * FALL_RESET_DEPTH;  // down a pit
+    g.groundY = surface;
+    g.homeRow = static_cast<int16_t>(lroundf((screenH - surface) / TILE));
+  }
+}
+
+// ---- Bricks that blasts change ----------------------------------------------
+enum class Conjured : uint8_t {
+  Coin,
+  GreenEgg,
+  RedEgg,
+  BlueEgg,
+  Watch,
+  Gorilla,
+  RedGorilla,
+  Fox,
+  Cardboard,
+  Ball,
+  Count
+};
+
+// Turns the plain brick b into `what`. False, with the brick left alone, if
+// there is no room for another of those.
+bool conjure(Box& b, Conjured what, Gorilla* gorillas, int16_t screenH) {
+  const float bottom = b.y + b.h;
+  const float middle = b.x + b.w / 2.0f;
+  const auto breakBrick = [&]() {
+    burstBrick(b);
+    b.broken = true;
+  };
+  switch (what) {
+    case Conjured::Gorilla:
+    case Conjured::RedGorilla:
+      for (uint8_t i = 0; i < MAX_GORILLAS; ++i) {
+        if (gorillas[i].alive) continue;
+        breakBrick();
+        const float x = middle - GORILLA_W / 2.0f;
+        // It drops from where the brick was to whatever is below.
+        float ground = surfaceBelow(x, GORILLA_W, bottom, 4.0f, screenH);
+        if (ground < 0) ground = screenH + 2 * FALL_RESET_DEPTH;
+        gorillas[i] = {x,
+                       bottom,
+                       0,
+                       x,
+                       static_cast<int8_t>(random(2) == 0 ? 1 : -1),
+                       what == Conjured::RedGorilla,
+                       true,
+                       ground,
+                       static_cast<int16_t>(lroundf((screenH - ground) / TILE))};
+        return true;
+      }
+      return false;
+    case Conjured::Fox:
+      for (auto& f : foxes) {
+        if (f.active) continue;
+        breakBrick();
+        f = {true, middle - FOX_W / 2.0f, bottom, 0, 0, FoxState::Idle, 0,
+             false};
+        return true;
+      }
+      return false;
+    case Conjured::Cardboard:
+    case Conjured::Ball:
+      for (const auto& it : items) {
+        if (it.state != ItemState::None) continue;
+        breakBrick();
+        popItem(b, what == Conjured::Ball ? ItemKind::Ball
+                                          : ItemKind::Cardboard);
+        return true;
+      }
+      return false;
+    default:  // an egg or coin, left hanging where the brick was
+      for (uint16_t i = LEVEL_MAX_SPECIALS; i < SPECIAL_SLOTS; ++i) {
+        if (eggs[i].state != EggState::None) continue;
+        breakBrick();
+        const EggKind kind = what == Conjured::Coin       ? EggKind::Coin
+                             : what == Conjured::GreenEgg ? EggKind::Green
+                             : what == Conjured::RedEgg   ? EggKind::Red
+                             : what == Conjured::BlueEgg  ? EggKind::Blue
+                                                          : EggKind::Watch;
+        eggs[i] = {EggState::Idle, middle - EGG_SIZE / 2.0f, bottom, 0, bottom,
+                   0, false, kind};
+        return true;
+      }
+      return false;
+  }
+}
+
+// Now and then a ring flying through a plain brick turns it into something. The
+// ring carries on either way.
+void changeBricks(Gorilla* gorillas, int16_t screenH) {
+  if (gTimeStopped) return;
+  for (auto& blast : blasts) {
+    if (blast.life == 0) continue;
+    for (uint16_t i = 0; i < BOX_MAX; ++i) {
+      Box& b = boxes[i];
+      if (b.broken || b.kind != BoxKind::Plain) continue;
+      if (blast.x < b.x || blast.x >= b.x + b.w || blast.y < b.y ||
+          blast.y >= b.y + b.h) {
+        continue;
+      }
+      if (blast.brick == i + 1) break;  // it has had its chance
+      blast.brick = i + 1;
+      const auto what = static_cast<Conjured>(
+          random(static_cast<long>(Conjured::Count)));
+      if (random(BLAST_CHANGE_ONE_IN) == 0 &&
+          conjure(b, what, gorillas, screenH)) {
+        settleGorillas(gorillas, screenH);  // any that stood on the brick
+        audioPlayTone(1397, 100);
+      }
+      break;
+    }
+  }
+}
+
+// Opens the lock at (col, row): it, and all the chained wood joined to it,
+// breaks apart.
+void openLock(int16_t col, int16_t row, Gorilla* gorillas, int16_t screenH) {
+  if (col >= LEVEL_MAX_LOCK_COLS) return;
+  gOpened[col] |= 1u << row;
+  const int16_t columns = min<int16_t>(level->tiles, LEVEL_MAX_LOCK_COLS);
+  // Spread along the chains until nothing more joins.
+  bool grew = true;
+  while (grew) {
+    grew = false;
+    for (int16_t c = 0; c < columns; ++c) {
+      const uint32_t beside = (gOpened[c] << 1) | (gOpened[c] >> 1) |
+                              (c > 0 ? gOpened[c - 1] : 0) |
+                              (c + 1 < columns ? gOpened[c + 1] : 0);
+      const uint32_t more = level->chains[c] & beside & ~gOpened[c];
+      if (more == 0) continue;
+      gOpened[c] |= more;
+      grew = true;
+    }
+  }
+  const Box bits = {static_cast<int16_t>(col * TILE), rowTop(row, screenH),
+                    TILE, TILE, BoxKind::Plain, true, false, 0, 0};
+  burstBrick(bits);
+  audioPlayTone(1760, 150);
+  settleGorillas(gorillas, screenH);
+}
+
+// The key a MagiCcoon holds drops when it and every other MagiCcoon on screen
+// are gone. The bird picks one up by touching it, and opens a lock with it by
+// touching that. Something thrown into a key sends it sliding, and a rat that
+// reaches one carries it off until the rat dies.
+bool bodyBlocked(float x, float y, int16_t w, int16_t h, ArrowDir moving,
+                 int16_t screenH);
+
+bool ratHasKey(uint16_t rat) {
+  for (const auto& k : keys) {
+    if (k.active && k.rat == rat + 1) return true;
+  }
+  return false;
+}
+
+// Anything thrown or sliding that runs into the key knocks it along.
+void knockKey(Key& k) {
+  for (auto& it : items) {
+    if (it.state != ItemState::Free || fabsf(it.vx) <= 0.5f) continue;
+    const int16_t s = itemSize(it);
+    if (it.x + s <= k.x || it.x >= k.x + KEY_W || it.y <= k.y - KEY_H ||
+        it.y - s >= k.y) {
+      continue;
+    }
+    // Only on the way in, not while bouncing back off it.
+    if ((it.vx > 0) != (k.x + KEY_W / 2.0f >= it.x + s / 2.0f)) continue;
+    k.vx = it.vx;
+    it.vx = -it.vx * ITEM_BOUNCE;
+    it.thrown = false;
+    audioPlayTone(880, 40);
+  }
+}
+
+void updateKeys(const Player& p, Gorilla* gorillas, int16_t screenW,
+                int16_t screenH, float cameraY) {
+  const int16_t viewH = min<int16_t>(screenH, 240);
+  const float cameraX = constrain(p.x + PLAYER_W / 2 - screenW / 2, 0.0f,
+                                  static_cast<float>(worldW() - screenW));
+  int died = -1;
+  for (uint8_t i = 0; i < level->mageCount && i < MAGE_MAX; ++i) {
+    Mage& m = mages[i];
+    if (m.active || m.counted) continue;
+    m.counted = true;
+    if (m.hasKey) {
+      ++gKeysOwed;
+      m.hasKey = false;
+    }
+    died = i;
+  }
+  if (died >= 0 && gKeysOwed > 0) {
+    bool others = false;
+    for (const auto& m : mages) {
+      if (m.active && m.x + MAGE_W > cameraX && m.x < cameraX + screenW &&
+          m.y > cameraY && m.y - MAGE_H < cameraY + viewH) {
+        others = true;
+      }
+    }
+    if (!others) {
+      const float homeX =
+          level->mages[died][0] * TILE + (TILE - KEY_W) / 2.0f;
+      const float homeY =
+          static_cast<float>(spawnY(level->mages[died][1], screenH));
+      const bool fell = mages[died].y > screenH;
+      for (auto& k : keys) {
+        if (gKeysOwed == 0) break;
+        if (k.active) continue;
+        k = {true,
+             fell ? homeX : mages[died].x + (MAGE_W - KEY_W) / 2.0f,
+             fell ? homeY : mages[died].y,
+             KEY_POP,
+             homeX,
+             homeY};
+        --gKeysOwed;
+        audioPlayTone(1568, 120);
+      }
+    }
+  }
+
+  const float top = p.y - boxHeight(p);
+  for (auto& k : keys) {
+    if (!k.active) continue;
+    if (k.rat != 0) {
+      const Rat& r = rats[k.rat - 1];
+      if (r.active) {  // carried on its back
+        k.x = r.x + (RAT_W - KEY_W) / 2.0f;
+        k.y = r.y - RAT_H + 4;
+        continue;
+      }
+      k.rat = 0;  // the rat is dead: the key pops up where it was
+      k.y = r.y;
+      k.vy = KEY_POP;
+    }
+    knockKey(k);
+    if (k.vx != 0) {
+      const ArrowDir way = k.vx > 0 ? ARROW_RIGHT : ARROW_LEFT;
+      if (bodyBlocked(k.x + k.vx, k.y, KEY_W, KEY_H, way, screenH)) {
+        k.vx = -k.vx * ITEM_BOUNCE;
+      } else {
+        k.x += k.vx;
+      }
+    }
+    const float prevY = k.y;
+    k.vy = min(k.vy + GRAVITY, MAX_FALL);
+    k.y += k.vy;
+    const float surface = surfaceBelow(k.x, KEY_W, prevY, 4.0f, screenH);
+    if (k.vy >= 0 && surface >= 0 && k.y >= surface) {
+      k.y = surface;
+      k.vy = 0;
+      k.vx = k.vx > 0 ? max(0.0f, k.vx - ITEM_FRICTION)
+                      : min(0.0f, k.vx + ITEM_FRICTION);
+      if (slipIntoHole(k.x, k.y, screenH)) k.vx = 0;
+    }
+    if (k.y > screenH + FALL_RESET_DEPTH) {
+      k.x = k.homeX;
+      k.y = k.homeY;
+      k.vx = 0;
+      k.vy = 0;
+    }
+    // Not on the way up, so it is seen to drop.
+    if (k.vy >= 0 && p.x + PLAYER_W > k.x && p.x < k.x + KEY_W &&
+        p.y > k.y - KEY_H && top < k.y) {
+      k.active = false;
+      ++gKeysHeld;
+      audioPlayTone(1318, 100);
+      continue;
+    }
+    if (gTimeStopped || k.vy < 0) continue;
+    for (uint16_t i = 0; i < SPECIAL_SLOTS; ++i) {
+      const Rat& r = rats[i];
+      if (!r.active || r.asleep || r.stun > 0 || r.x + RAT_W <= k.x ||
+          r.x >= k.x + KEY_W || r.y <= k.y - KEY_H || r.y - RAT_H >= k.y ||
+          ratHasKey(i)) {
+        continue;
+      }
+      k.rat = i + 1;
+      k.vx = 0;
+      k.vy = 0;
+      audioPlayTone(660, 60);
+      break;
+    }
+  }
+
+  if (gKeysHeld == 0) return;
+  const int16_t first = columnAt(p.x) - 1;
+  const int16_t last = columnAt(p.x + PLAYER_W) + 1;
+  for (int16_t col = first; col <= last; ++col) {
+    for (int16_t row = 0; row < MAX_ROWS; ++row) {
+      if (!lockTile(col, row)) continue;
+      const float lockTop = rowTop(row, screenH);
+      if (p.x + PLAYER_W <= col * TILE - LOCK_REACH ||
+          p.x >= (col + 1) * TILE + LOCK_REACH ||
+          p.y <= lockTop - LOCK_REACH ||
+          top >= lockTop + TILE + LOCK_REACH) {
+        continue;
+      }
+      --gKeysHeld;
+      openLock(col, row, gorillas, screenH);
+      return;
+    }
+  }
+}
+
+void knockOff(const uint16_t* art, int16_t w, int16_t h, float x, float y,
+              float fromX);
+
+// The middle of the nearest loose key an awake rat can see, or -1. It looks
+// along its own level and one block up or down, and over anything one block high
+// but not through taller walls or stacks of boxes.
+float keySeenByRat(const Rat& r, int16_t screenH) {
+  const float eyeX = r.x + RAT_W / 2.0f;
+  const int16_t row = static_cast<int16_t>(floorf((screenH - (r.y - 2)) / TILE));
+  float seen = -1;
+  float nearest = RAT_SIGHT_X;
+  for (const auto& k : keys) {
+    if (!k.active || k.rat != 0) continue;
+    const float keyX = k.x + KEY_W / 2.0f;
+    const float away = fabsf(keyX - eyeX);
+    if (away >= nearest || k.y < r.y - TILE || k.y > r.y + TILE + 4) {
+      continue;
+    }
+    bool hidden = false;
+    for (int16_t col = columnAt(min(eyeX, keyX)); col <= columnAt(max(eyeX, keyX));
+         ++col) {
+      if ((solidTile(col, row) || boxAt(col, row, screenH)) &&
+          (solidTile(col, row + 1) || boxAt(col, row + 1, screenH))) {
+        hidden = true;
+      }
+    }
+    if (hidden) continue;
+    nearest = away;
+    seen = keyX;
+  }
+  return seen;
+}
+
+bool updateObjects(Player& p, Status& st, uint32_t now, int16_t screenH,
+                   const Gorilla* gorillas) {
   const float playerX = p.x + PLAYER_W / 2.0f;
   const float pTop = p.y - boxHeight(p);
   const float pBottom = p.y + BIRD_SINK;  // the feet are drawn this far down
@@ -2093,7 +3596,7 @@ bool updateObjects(Player& p, Status& st, uint32_t now, int16_t screenH) {
         break;
       case EggState::Idle:
         if (e.rotten) {
-          if (fabsf(playerX - eggX) < EGG_TRIGGER_DIST &&
+          if (!gTimeStopped && fabsf(playerX - eggX) < EGG_TRIGGER_DIST &&
               fabsf(p.y - e.restY) < 6 * TILE) {
             e.vy = EGG_HOP_VELOCITY;
             e.state = EggState::Hop;
@@ -2103,10 +3606,11 @@ bool updateObjects(Player& p, Status& st, uint32_t now, int16_t screenH) {
                    pBottom > e.y - EGG_SIZE && pTop < e.y) {
           // Grabbed.
           e.state = EggState::None;
-          takeEgg(e.kind, st, now);
+          takeEgg(e.kind, st, now, e.timer);
         }
         break;
       case EggState::Hop:
+        if (gTimeStopped) break;
         e.vy += GRAVITY;
         e.y += e.vy;
         if (e.y >= e.restY && e.vy > 0) {
@@ -2122,6 +3626,12 @@ bool updateObjects(Player& p, Status& st, uint32_t now, int16_t screenH) {
 
   for (auto& r : rats) {
     if (!r.active) continue;
+    if (gTimeStopped) {  // frozen, but still there to stomp
+      if (touchEnemy(p, st, now, r.x, r.y, RAT_W, RAT_H, true)) {
+        r.active = false;
+      }
+      continue;
+    }
     const float prevY = r.y;
     r.vy = min(r.vy + GRAVITY, MAX_FALL);
     r.y += r.vy;
@@ -2134,7 +3644,8 @@ bool updateObjects(Player& p, Status& st, uint32_t now, int16_t screenH) {
       r.active = false;
       continue;
     }
-    // Chase the bird along the ground; walls stop it (it cannot climb).
+    // Chase the bird along the ground, or go for a key it can see first; walls
+    // stop it (it cannot climb).
     const float dx = playerX - (r.x + RAT_W / 2.0f);
     if (r.asleep && (r.stun > 0 || (fabsf(dx) < FOX_WAKE_DIST &&
                                     fabsf(p.y - r.y) < 8 * TILE))) {
@@ -2143,16 +3654,46 @@ bool updateObjects(Player& p, Status& st, uint32_t now, int16_t screenH) {
     if (r.stun > 0) {
       --r.stun;
       slideKnocked(r.x, r.y, RAT_W, r.knockVx, screenH);
-    } else if (!r.asleep && fabsf(dx) > RAT_SPEED) {
-      const float dir = dx > 0 ? 1.0f : -1.0f;
-      r.facingRight = dir > 0;
-      const float nextX = r.x + dir * RAT_SPEED;
-      const int16_t front = columnAt(dir > 0 ? nextX + RAT_W : nextX);
-      const int16_t row =
-          static_cast<int16_t>(floorf((screenH - (r.y - 2)) / TILE));
-      if (!solidTile(front, row) && !boxAt(front, row, screenH) &&
-          nextX >= 0 && nextX + RAT_W <= worldW()) {
-        r.x = nextX;
+    } else if (!r.asleep) {
+      const float key = ratHasKey(&r - rats) ? -1 : keySeenByRat(r, screenH);
+      const float toward = key >= 0 ? key - (r.x + RAT_W / 2.0f) : dx;
+      if (fabsf(toward) > RAT_SPEED) {
+        const float dir = toward > 0 ? 1.0f : -1.0f;
+        r.facingRight = dir > 0;
+        const float nextX = r.x + dir * RAT_SPEED;
+        const int16_t front = columnAt(dir > 0 ? nextX + RAT_W : nextX);
+        const int16_t row =
+            static_cast<int16_t>(floorf((screenH - (r.y - 2)) / TILE));
+        const auto filled = [&](int16_t col, int16_t at) {
+          return solidTile(col, at) || boxAt(col, at, screenH);
+        };
+        if (nextX >= 0 && nextX + RAT_W <= worldW() &&
+            !gorillaInRatsWay(gorillas, r, nextX)) {
+          if (!filled(front, row)) {
+            // It steps down one block, but not off anything higher, and it
+            // does not cross a one-block gap. Judged under its front paws.
+            const auto under = [&](float x) {
+              return surfaceBelow(x, 2, r.y, 0.5f, screenH);
+            };
+            const auto level = [&](float x) {
+              const float ground = under(x);
+              return ground >= 0 && ground - r.y < 4;
+            };
+            const float paws = dir > 0 ? r.x + RAT_W - 2 : r.x;
+            const float nextPaws = paws + nextX - r.x;
+            bool safe = r.vy != 0 || level(nextPaws);
+            if (!safe) {
+              const float ground = under(nextPaws);
+              safe = ground >= 0 && ground - r.y <= TILE + 1 &&
+                     !(level(paws) && level(nextPaws + dir * TILE));
+            }
+            if (safe) r.x = nextX;
+          } else if (r.vy == 0 && !filled(front, row + 1) &&
+                     !filled(columnAt(r.x), row + 1) &&
+                     !filled(columnAt(r.x + RAT_W - 0.01f), row + 1)) {
+            r.vy = RAT_JUMP_VELOCITY;  // only one block up: hop onto it
+          }
+        }
       }
     }
 
@@ -2163,6 +3704,13 @@ bool updateObjects(Player& p, Status& st, uint32_t now, int16_t screenH) {
 
   for (auto& f : foxes) {
     if (!f.active) continue;
+    if (gTimeStopped) {
+      const float tall = f.state == FoxState::Windup ? FOX_CROUCH_H : FOX_H;
+      if (touchEnemy(p, st, now, f.x, f.y, FOX_W, tall, true)) {
+        f.active = false;
+      }
+      continue;
+    }
     const float foxCenter = f.x + FOX_W / 2.0f;
     const float dx = playerX - foxCenter;
     const float dir = dx > 0 ? 1.0f : -1.0f;
@@ -2185,7 +3733,14 @@ bool updateObjects(Player& p, Status& st, uint32_t now, int16_t screenH) {
       f.vy = min(f.vy + GRAVITY, MAX_FALL);
       f.y += f.vy;
     } else {
-      f.vy = 0;
+      // Standing, unless what it stood on is gone.
+      f.vy = min(f.vy + GRAVITY, MAX_FALL);
+      f.y += f.vy;
+      const float surface = surfaceBelow(f.x, FOX_W, prevY, 4.0f, screenH);
+      if (surface >= 0 && f.y >= surface) {
+        f.y = surface;
+        f.vy = 0;
+      }
     }
     if (!stunned) switch (f.state) {
       case FoxState::Idle:
@@ -2217,6 +3772,7 @@ bool updateObjects(Player& p, Status& st, uint32_t now, int16_t screenH) {
         f.facingRight = dir > 0;
         if (--f.timer == 0) {
           f.state = FoxState::Leap;
+          f.leapFrom = f.y;
           f.vy = FOX_LEAP_VELOCITY;
           audioPlayTone(700, 30);
         }
@@ -2263,11 +3819,22 @@ bool updateObjects(Player& p, Status& st, uint32_t now, int16_t screenH) {
       f.active = false;
       continue;
     }
-    if (touchEnemy(p, st, now, f.x, f.y, FOX_W, FOX_H, f.stun > 0)) {
+    // A fox that leaps up into a bird standing above it only knocks itself out.
+    const bool leaping =
+        f.state == FoxState::Leap || f.state == FoxState::Pounce;
+    if (leaping && p.onGround && p.y <= f.leapFrom - TILE / 2 &&
+        enemyOverlapX(p, f.x, FOX_W) &&
+        p.y + BIRD_SINK >= f.y - FOX_H && enemyHitTop(p) <= f.y) {
+      f.active = false;
+      knockOff(sfbFox, FOX_W, FOX_H, f.x, f.y, p.x + PLAYER_W / 2.0f);
+    } else if (touchEnemy(p, st, now, f.x, f.y, FOX_W,
+                          f.state == FoxState::Windup ? FOX_CROUCH_H : FOX_H,
+                          f.stun > 0)) {
       f.active = false;
     }
   }
   updateFrogs(p, st, now, screenH);
+  updateMages(p, st, now, screenH);
   return atNest;
 }
 
@@ -2313,6 +3880,14 @@ void knockEnemiesOn(const Box& b, Gorilla* gorillas, float fromX) {
     f.active = false;
     knockOff(sfbFrog, FROG_W, FROG_H, f.x, f.y, fromX);
   }
+  for (auto& m : mages) {
+    if (!m.active || m.state != MageState::Here ||
+        !standsOn(m.x, MAGE_W, m.y)) {
+      continue;
+    }
+    m.active = false;
+    knockOff(sfbMage, MAGE_ART_W, MAGE_ART_H, m.x, m.y, fromX);
+  }
 }
 
 // A bird crawling on the ground breaks any brick it moves into from the side.
@@ -2353,13 +3928,13 @@ int carriedItem() {
   return -1;
 }
 
-// True if something s px square at (x, bottom y) would be stopped by a tile or
-// box while moving in direction `moving`.
-bool itemBlocked(float x, float y, int16_t s, ArrowDir moving,
+// True if something w x h at (x, bottom y) would be stopped by a tile or box
+// while moving in direction `moving`.
+bool bodyBlocked(float x, float y, int16_t w, int16_t h, ArrowDir moving,
                  int16_t screenH) {
-  if (x < 0 || x + s > worldW()) return true;
-  const float top = y - s;
-  for (int16_t c = columnAt(x); c <= columnAt(x + s - 0.01f); ++c) {
+  if (x < 0 || x + w > worldW()) return true;
+  const float top = y - h;
+  for (int16_t c = columnAt(x); c <= columnAt(x + w - 0.01f); ++c) {
     for (int16_t r = 0; r < MAX_ROWS; ++r) {
       if (!blocksBird(c, r, moving)) continue;
       if (rowTop(r, screenH) < y - 1.0f && rowBottom(r, screenH) > top) {
@@ -2369,11 +3944,17 @@ bool itemBlocked(float x, float y, int16_t s, ArrowDir moving,
   }
   for (const auto& b : boxes) {
     if (b.broken) continue;
-    if (x + s > b.x && x < b.x + b.w && b.y < y - 1.0f && b.y + b.h > top) {
+    if (x + w > b.x && x < b.x + b.w && b.y < y - 1.0f && b.y + b.h > top) {
       return true;
     }
   }
   return false;
+}
+
+// The same for a square item s px across.
+bool itemBlocked(float x, float y, int16_t s, ArrowDir moving,
+                 int16_t screenH) {
+  return bodyBlocked(x, y, s, s, moving, screenH);
 }
 
 // The cardboard box, other than `self`, that overlaps something s px square at
@@ -2429,13 +4010,13 @@ void itemCollects(const Item& it, Status& st, uint32_t now, int16_t screenH) {
       audioPlayTone(520, 30);
     } else {
       e.state = EggState::None;
-      takeEgg(e.kind, st, now);
+      takeEgg(e.kind, st, now, e.timer);
     }
   }
 }
 
 // A thrown item meeting an enemy. True if it hit one.
-bool itemHitsEnemy(const Item& it, Gorilla* gorillas) {
+bool itemHitsEnemy(const Item& it, Gorilla* gorillas, int16_t screenH) {
   const float s = itemSize(it);
   const auto hits = [&](float x, float y, float w, float h) {
     return it.x + s > x && it.x < x + w && it.y > y - h && it.y - s < y;
@@ -2443,16 +4024,23 @@ bool itemHitsEnemy(const Item& it, Gorilla* gorillas) {
   const bool ball = it.kind == ItemKind::Ball;
   const float knock = it.vx > 0 ? STUN_KNOCK_SPEED : -STUN_KNOCK_SPEED;
   const float fromX = it.x + s / 2.0f - it.vx * 4;  // where it came from
+  // Of stacked gorillas, the one it meets most squarely takes the hit.
+  int struck = -1;
+  float nearest = 1e9f;
   for (uint8_t i = 0; i < MAX_GORILLAS; ++i) {
-    Gorilla& g = gorillas[i];
+    const Gorilla& g = gorillas[i];
     if (!g.alive || !hits(g.x, g.y, GORILLA_W, GORILLA_H)) continue;
+    const float off = fabsf((g.y - GORILLA_H / 2.0f) - (it.y - s / 2.0f));
+    if (off >= nearest) continue;
+    nearest = off;
+    struck = i;
+  }
+  if (struck >= 0) {
+    Gorilla& g = gorillas[struck];
     if (ball) {
-      g.alive = false;
-      knockOff(g.red ? sfbRedGorilla : sfbGorilla, GORILLA_W, GORILLA_H, g.x,
-               g.y, fromX);
+      audioPlayTone(330, 40);  // it blocks the ball, which just bounces off
     } else {
-      g.stun = STUN_TICKS;
-      g.knockVx = knock;
+      knockGorilla(gorillas, struck, knock, screenH);
       audioPlayTone(250, 60);
     }
     return true;
@@ -2495,11 +4083,106 @@ bool itemHitsEnemy(const Item& it, Gorilla* gorillas) {
       f.vy = 0;
       f.wait = 0;
       f.dashVx = 0;
+      f.dashesLeft = 0;
+      audioPlayTone(250, 60);
+    }
+    return true;
+  }
+  for (auto& m : mages) {
+    if (!m.active || m.state != MageState::Here ||
+        !hits(m.x, m.y, MAGE_W, MAGE_H)) {
+      continue;
+    }
+    if (ball) {
+      m.active = false;
+      knockOff(sfbMage, MAGE_ART_W, MAGE_ART_H, m.x, m.y, fromX);
+    } else {
+      m.stun = STUN_TICKS;
+      m.knockVx = knock;
+      m.firing = 0;
       audioPlayTone(250, 60);
     }
     return true;
   }
   return false;
+}
+
+// Moves an item to the far side of the direction blocks that start in the
+// column at `front`, whichever way they point. False if there are none there or
+// no room beyond them.
+bool pastArrows(Item& it, bool right, float front, int16_t screenH) {
+  const int16_t s = itemSize(it);
+  const auto arrowsIn = [&](int16_t col) {
+    for (int16_t row = 0; row < MAX_ROWS; ++row) {
+      if (solidTile(col, row) && arrowAt(col, row) != ARROW_NONE &&
+          rowTop(row, screenH) < it.y - 1.0f &&
+          rowBottom(row, screenH) > it.y - s) {
+        return true;
+      }
+    }
+    return false;
+  };
+  int16_t col = columnAt(front);
+  if (!arrowsIn(col)) return false;
+  while (arrowsIn(col)) col += right ? 1 : -1;
+  const float x = right ? col * TILE : (col + 1) * TILE - s;
+  if (itemBlocked(x, it.y, s, right ? ARROW_RIGHT : ARROW_LEFT, screenH)) {
+    return false;
+  }
+  it.x = x;
+  return true;
+}
+
+// A cardboard box resting on another, or with one resting on it.
+bool stackedBox(const Item& box) {
+  for (const auto& o : items) {
+    if (&o == &box || o.state != ItemState::Free ||
+        o.kind != ItemKind::Cardboard ||
+        min(o.x, box.x) + CARDBOARD_SIZE - max(o.x, box.x) < 4.0f) {
+      continue;
+    }
+    if (fabsf(o.y - CARDBOARD_SIZE - box.y) < 2.0f ||
+        fabsf(box.y - CARDBOARD_SIZE - o.y) < 2.0f) {
+      return true;
+    }
+  }
+  return false;
+}
+
+// A thrown tennis ball about to meet a stacked box sends it out of the stack,
+// and one about to meet a box sitting still on its own pushes it along.
+bool knockStackedBox(const Item& ball) {
+  const float x = ball.x + ball.vx;
+  const float y = ball.y + ball.vy;
+  Item* struck = nullptr;
+  float nearest = 1e9f;
+  for (auto& o : items) {
+    if (o.state != ItemState::Free || o.kind != ItemKind::Cardboard ||
+        x + BALL_SIZE <= o.x || x >= o.x + CARDBOARD_SIZE ||
+        y <= o.y - CARDBOARD_SIZE || y - BALL_SIZE >= o.y ||
+        (!stackedBox(o) && (o.vx != 0 || o.vy != 0))) {
+      continue;
+    }
+    const float off =
+        fabsf((o.y - CARDBOARD_SIZE / 2.0f) - (y - BALL_SIZE / 2.0f));
+    if (off >= nearest) continue;
+    nearest = off;
+    struck = &o;
+  }
+  if (struck == nullptr) return false;
+  struck->vx = ball.vx > 0 ? STACK_KNOCK_SPEED : -STACK_KNOCK_SPEED;
+  // Only one knocked out of a stack goes through direction blocks.
+  struck->knocked = stackedBox(*struck);
+  struck->thrown = false;
+  audioPlayTone(250, 60);
+  return true;
+}
+
+// A bird standing up against direction blocks throws through them.
+void throwThroughArrows(Item& it, const Player& p, int16_t screenH) {
+  // The column just past the bird's front.
+  pastArrows(it, p.facingRight,
+             p.facingRight ? p.x + PLAYER_W + 2.0f : p.x - 2.0f, screenH);
 }
 
 void updateItems(const Player& p, Gorilla* gorillas, Status& st, uint32_t now,
@@ -2508,14 +4191,32 @@ void updateItems(const Player& p, Gorilla* gorillas, Status& st, uint32_t now,
     if (it.state != ItemState::Free) continue;
     const int16_t s = itemSize(it);
 
+    if (it.thrown && it.kind == ItemKind::Ball && fabsf(it.vx) > 0.5f &&
+        knockStackedBox(it)) {
+      it.thrown = false;
+      it.vx = -it.vx * ITEM_BOUNCE;
+    }
+
+    // A thrown tennis ball flies through direction blocks, whichever way they
+    // point (ARROW_NONE: only ordinary tiles and boxes stop it). They still
+    // hold it up when it comes down on one.
+    const bool piercing = it.thrown && it.kind == ItemKind::Ball;
+
     // Sideways.
     if (it.vx != 0) {
-      const ArrowDir way = it.vx > 0 ? ARROW_RIGHT : ARROW_LEFT;
+      const ArrowDir way = piercing   ? ARROW_NONE
+                           : it.vx > 0 ? ARROW_RIGHT
+                                       : ARROW_LEFT;
       // Boxes that already overlap are let apart.
       const Item* other = cardboardAt(it.x + it.vx, it.y, s, &it);
       if (itemBlocked(it.x + it.vx, it.y, s, way, screenH) ||
           (other != nullptr && other != cardboardAt(it.x, it.y, s, &it))) {
-        it.vx = -it.vx * ITEM_BOUNCE;
+        const bool right = it.vx > 0;
+        if (!it.knocked ||
+            !pastArrows(it, right,
+                        right ? it.x + s + it.vx : it.x + it.vx, screenH)) {
+          it.vx = -it.vx * ITEM_BOUNCE;
+        }
       } else {
         it.x += it.vx;
         if (it.kind == ItemKind::Ball) {
@@ -2530,7 +4231,8 @@ void updateItems(const Player& p, Gorilla* gorillas, Status& st, uint32_t now,
     // Up and down.
     const float prevY = it.y;
     it.vy = min(it.vy + GRAVITY, MAX_FALL);
-    if (it.vy < 0 && itemBlocked(it.x, it.y + it.vy, s, ARROW_UP, screenH)) {
+    if (it.vy < 0 && itemBlocked(it.x, it.y + it.vy, s,
+                                 piercing ? ARROW_NONE : ARROW_UP, screenH)) {
       it.vy = 0;
     }
     it.y += it.vy;
@@ -2541,7 +4243,11 @@ void updateItems(const Player& p, Gorilla* gorillas, Status& st, uint32_t now,
       it.vy = 0;
       it.vx = it.vx > 0 ? max(0.0f, it.vx - ITEM_FRICTION)
                         : min(0.0f, it.vx + ITEM_FRICTION);
-      if (it.vx == 0) it.thrown = false;
+      if (it.vx == 0) it.thrown = it.knocked = false;
+      if (it.kind == ItemKind::Cardboard &&
+          slipIntoHole(it.x, it.y, screenH)) {
+        it.vx = 0;
+      }
     }
     if (it.y > screenH + FALL_RESET_DEPTH) {
       it.state = ItemState::None;  // lost down a pit
@@ -2549,7 +4255,7 @@ void updateItems(const Player& p, Gorilla* gorillas, Status& st, uint32_t now,
     }
 
     if (it.thrown) itemCollects(it, st, now, screenH);
-    if (it.thrown && itemHitsEnemy(it, gorillas)) {
+    if (it.thrown && itemHitsEnemy(it, gorillas, screenH)) {
       it.thrown = false;
       it.vx = -it.vx * ITEM_BOUNCE;
     }
@@ -2564,7 +4270,7 @@ void updateItems(const Player& p, Gorilla* gorillas, Status& st, uint32_t now,
     if (p.ducking) {
       if (carriedItem() < 0 && carriedBean() < 0) {
         it.state = ItemState::Carried;
-        it.thrown = false;
+        it.thrown = it.knocked = false;
         audioPlayTone(784, 40);
       }
       continue;
@@ -2574,12 +4280,12 @@ void updateItems(const Player& p, Gorilla* gorillas, Status& st, uint32_t now,
     if (right ? p.vx > 0.3f : p.vx < -0.3f) {
       const float speed = max(ITEM_SLIDE_SPEED, fabsf(p.vx) + 1.5f);
       it.vx = right ? speed : -speed;
-      it.thrown = false;
+      it.thrown = it.knocked = false;
     }
   }
 }
 
-void throwItem(Item& it, const Player& p) {
+void throwItem(Item& it, const Player& p, int16_t screenH) {
   const int16_t s = itemSize(it);
   it.state = ItemState::Free;
   it.x = constrain(p.x + (PLAYER_W - s) / 2.0f, 0.0f,
@@ -2590,7 +4296,9 @@ void throwItem(Item& it, const Player& p) {
   it.vx = (p.facingRight ? speed : -speed) + p.vx * 0.3f;
   it.vy = THROW_LIFT;
   it.thrown = true;
+  it.knocked = false;
   it.armed = false;
+  throwThroughArrows(it, p, screenH);
   audioPlayTone(600, 40);
 }
 
@@ -2729,6 +4437,46 @@ int findVine(const Player& p) {
   return -1;
 }
 
+// Where sublevel `number` is in main.subs (sublevel 0 if there is no such one),
+// or -1.
+int sublevelNumbered(const Level& main, int number) {
+  for (const int wanted : {number, 0}) {
+    for (uint8_t i = 0; i < main.subCount; ++i) {
+      if (main.subNumbers[i] == wanted) return i;
+    }
+  }
+  return -1;
+}
+
+// ---- Safe pits --------------------------------------------------------------
+// A bean spot on the lowest row of a map is a safe pit: a bird that drops
+// through it goes to that sublevel instead of dying.
+
+// The sublevel the safe pit in this column asks for, or -1 if there is no pit.
+int safePitAt(int16_t col) {
+  for (uint8_t i = 0; i < level->spotCount; ++i) {
+    if (level->spots[i][0] == col && level->spots[i][1] == 0) {
+      return level->spots[i][2];
+    }
+  }
+  return -1;
+}
+
+// The column with solid ground, and no pit, nearest to `col`; the side given
+// by `side` (-1 left, 1 right) is tried first.
+int16_t groundBeside(int16_t col, int side) {
+  for (int16_t away = 1; away < level->tiles; ++away) {
+    for (const int way : {side, -side}) {
+      const int16_t at = col + way * away;
+      if (at >= 0 && at < level->tiles && level->solid[at] != 0 &&
+          safePitAt(at) < 0) {
+        return at;
+      }
+    }
+  }
+  return col;
+}
+
 // Which sublevel (index into main.subs) a vine planted at (col, row) of the
 // map `here` leads to, or -1 if it leads nowhere. An exact spot beats a column
 // mark; the rest go to sublevel 0.
@@ -2742,12 +4490,7 @@ int sublevelFor(const Level& here, const Level& main, int16_t col,
       }
     }
   }
-  for (const int number : {wanted, 0}) {
-    for (uint8_t i = 0; i < main.subCount; ++i) {
-      if (main.subNumbers[i] == number) return i;
-    }
-  }
-  return -1;
+  return sublevelNumbered(main, wanted);
 }
 
 // Everything in the main level that is kept while the bird is in a sublevel.
@@ -2759,13 +4502,16 @@ struct AreaState {
   Item items[ITEM_SLOTS];
   Fox foxes[FOX_MAX];
   Frog frogs[FROG_MAX];
+  Mage mages[MAGE_MAX];
+  Key keys[KEY_SLOTS];
+  uint8_t keysOwed;
+  uint32_t opened[LEVEL_MAX_LOCK_COLS];
   Gorilla gorillas[MAX_GORILLAS];
   bool goldTaken[LEVEL_MAX_GOLDS];
   uint8_t goldCount;
   bool infinityTaken[LEVEL_MAX_INFINITIES];
   uint8_t infinityCount;
   bool coinTaken[LEVEL_MAX_COINS];
-  uint16_t coinCount;
   bool greenTaken[LEVEL_MAX_GREENS];
 };
 
@@ -2789,6 +4535,10 @@ void saveArea(const Gorilla* gorillas) {
   memcpy(mainArea->items, items, sizeof(items));
   memcpy(mainArea->foxes, foxes, sizeof(foxes));
   memcpy(mainArea->frogs, frogs, sizeof(frogs));
+  memcpy(mainArea->mages, mages, sizeof(mages));
+  memcpy(mainArea->keys, keys, sizeof(keys));
+  mainArea->keysOwed = gKeysOwed;
+  memcpy(mainArea->opened, gOpened, sizeof(gOpened));
   memcpy(mainArea->gorillas, gorillas, sizeof(mainArea->gorillas));
   memcpy(mainArea->goldTaken, goldTaken, sizeof(goldTaken));
   mainArea->goldCount = goldCount;
@@ -2796,7 +4546,6 @@ void saveArea(const Gorilla* gorillas) {
   memcpy(mainArea->infinityTaken, infinityTaken, sizeof(infinityTaken));
   mainArea->infinityCount = infinityCount;
   memcpy(mainArea->coinTaken, coinTaken, sizeof(coinTaken));
-  mainArea->coinCount = coinCount;
   memcpy(mainArea->greenTaken, greenTaken, sizeof(greenTaken));
 }
 
@@ -2808,13 +4557,17 @@ void restoreArea(Gorilla* gorillas) {
   memcpy(items, mainArea->items, sizeof(items));
   memcpy(foxes, mainArea->foxes, sizeof(foxes));
   memcpy(frogs, mainArea->frogs, sizeof(frogs));
+  memcpy(mages, mainArea->mages, sizeof(mages));
+  memcpy(keys, mainArea->keys, sizeof(keys));
+  gKeysOwed = mainArea->keysOwed;
+  memcpy(gOpened, mainArea->opened, sizeof(gOpened));
+  for (auto& b : blasts) b.life = 0;
   memcpy(gorillas, mainArea->gorillas, sizeof(mainArea->gorillas));
   memcpy(goldTaken, mainArea->goldTaken, sizeof(goldTaken));
   goldCount = mainArea->goldCount;
   memcpy(infinityTaken, mainArea->infinityTaken, sizeof(infinityTaken));
   infinityCount = mainArea->infinityCount;
   memcpy(coinTaken, mainArea->coinTaken, sizeof(coinTaken));
-  coinCount = mainArea->coinCount;
   memcpy(greenTaken, mainArea->greenTaken, sizeof(greenTaken));
   clearParticles();
   for (auto& c : corpses) c.active = false;
@@ -2850,6 +4603,38 @@ void giveCarriedItem(const Item& item) {
   int slot = 0;
   while (slot < ITEM_SLOTS - 1 && items[slot].state != ItemState::None) ++slot;
   items[slot] = item;
+}
+
+// ---- Going between the main level and a sublevel ----------------------------
+// The picture breaks up into bigger and bigger blocks, more and more of them
+// black; the new place comes into view the same way backwards.
+constexpr uint8_t WIPE_STEPS = 6;
+// {block size in pixels, blocks in sixteen that are black}
+constexpr uint8_t WIPE[WIPE_STEPS][2] = {{2, 0},  {4, 0},   {8, 3},
+                                         {16, 7}, {16, 11}, {16, 16}};
+constexpr uint32_t WIPE_STEP_MS = 35;
+
+// Applies one step to `rows` rows of an 8-bit frame, w wide, whose first row is
+// row `top` of the screen.
+void pixelate(uint8_t* frame, int16_t w, int16_t rows, int16_t top,
+              uint8_t block, uint8_t black) {
+  for (int16_t by = -(top % block); by < rows; by += block) {
+    const int16_t first = max<int16_t>(0, by);
+    const int16_t end = min<int16_t>(rows, by + block);
+    const int16_t middle = constrain(by + block / 2, first, end - 1);
+    for (int16_t bx = 0; bx < w; bx += block) {
+      const int16_t width = min<int16_t>(block, w - bx);
+      uint32_t h = (bx / block) * 374761393u +
+                   ((top + by) / block) * 668265263u;
+      h = (h ^ (h >> 13)) * 1274126177u;
+      const uint8_t color = ((h ^ (h >> 16)) % 16) < black
+                                ? 0
+                                : frame[middle * w + bx + width / 2];
+      for (int16_t y = first; y < end; ++y) {
+        memset(frame + y * w + bx, color, width);
+      }
+    }
+  }
 }
 
 // Big centered message over the game (level complete).
@@ -3016,6 +4801,8 @@ void runSuperFlashyBirds(TFT_eSPI& display) {
   uint8_t levelIndex = 0;
   initGorillas(gorillas, worldH);
   initObjects(worldH);
+  gKeysHeld = 0;
+  coinCount = 0;  // from here on they carry over, through levels and deaths
   Status status = {PLAYER_MAX_HP, 0, 0, START_LIVES};
   float visualSink = BIRD_SINK;
 
@@ -3045,6 +4832,85 @@ void runSuperFlashyBirds(TFT_eSPI& display) {
   bool exitNeedsRelease = false;  // BTN3 was used for climbing
   uint32_t crouchHoldStart = 0;   // crouch pressed while carrying something
   bool dropCued = false;          // beeped: letting go now sets the item down
+  int pitNumber = -1;             // sublevel of the safe pit it dropped into
+  int16_t pitCol = 0;
+  Hud shownHud = {};              // what the last frame showed, for wipes
+  int16_t shownCameraX = 0;
+  int16_t shownCameraY = 0;
+
+  // One wipe over the scene as it is now: out to black, or back in from it.
+  const auto wipe = [&](bool reveal, int16_t cameraX, int16_t cameraY) {
+    if (!frame.created()) return;
+    const int16_t band = fullFrame ? screenH : stripRows;
+    for (uint8_t i = 0; i < WIPE_STEPS; ++i) {
+      const uint8_t* step = WIPE[reveal ? WIPE_STEPS - 1 - i : i];
+      for (int16_t top = 0; top < screenH; top += band) {
+        const int16_t rows = min<int16_t>(band, screenH - top);
+        gClipTop = top;
+        gClipBottom = top + rows;
+        frame.resetViewport();
+        frame.fillSprite(TFT_BLACK);
+        if (!fullFrame) frame.setViewport(0, -top, screenW, screenH, true);
+        drawFrame(frame, p, gorillas, cameraX, cameraY, worldH, shownHud);
+        frame.resetViewport();
+        pixelate(static_cast<uint8_t*>(frame.getPointer()), screenW, rows, top,
+                 step[0], step[1]);
+        frame.pushSprite(0, top);
+      }
+      delay(WIPE_STEP_MS);
+    }
+    gClipTop = 0;
+    gClipBottom = screenH;
+  };
+  // After switching maps: bring the bird's new surroundings into view.
+  const auto wipeIn = [&]() {
+    shownHud.exitHeldMs = 0;
+    shownHud.blink = false;
+    shownHud.gliding = false;
+    shownHud.climbing = false;
+    shownHud.sink = BIRD_SINK;
+    const int16_t cameraX = constrain(
+        static_cast<int16_t>(p.x + PLAYER_W / 2 - screenW / 2), 0,
+        worldW() - screenW);
+    const int16_t cameraY = static_cast<int16_t>(
+        constrain(p.y - screenH * 0.6f, min<float>(0, worldH - screenH),
+                  max<float>(0, worldH - screenH)));
+    wipe(true, cameraX, cameraY);
+    lastTick = lastFrame = millis();  // the wipes are not play time
+  };
+  // Into sublevel `target`. From the main level, falling out later drops the
+  // bird back in above column returnCol.
+  const auto enterSublevel = [&](int target, int16_t returnCol) {
+    audioPlayTone(1568, 150);
+    wipe(false, shownCameraX, shownCameraY);
+    const Level& main = LEVELS[levelIndex];
+    Bean carriedAlong;
+    const bool bringBean = takeCarriedBean(carriedAlong);
+    Item itemAlong;
+    const bool bringItem = takeCarriedItem(itemAlong);
+    if (!inSublevel) {
+      vineCol = returnCol;
+      saveArea(gorillas);
+    }
+    inSublevel = true;
+    level = &main.subs[target];
+    worldH = level->rows * TILE;
+    respawn(p, worldH);
+    if (level->startRow < 0) {  // no S in the sublevel: drop in
+      p.y = min<float>(0, worldH - screenH);
+      p.onGround = false;
+    }
+    initGorillas(gorillas, worldH);
+    initObjects(worldH);
+    if (bringBean) giveCarriedBean(carriedAlong);
+    if (bringItem) giveCarriedItem(itemAlong);
+    snapCamera = true;
+    crouchWanted = false;
+    gliding = false;
+    climbing = -1;
+    jumpBufferUntil = 0;
+    wipeIn();
+  };
 
   while (true) {
     const uint32_t now = millis();
@@ -3068,8 +4934,12 @@ void runSuperFlashyBirds(TFT_eSPI& display) {
     // does not count).
     const uint32_t dt = min<uint32_t>(now - lastTick, 100);
     lastTick = now;
-    levelMs += dt;
-    totalMs += dt;
+    gTimeStopped = now < status.timeStopUntil;
+    if (!gTimeStopped) {
+      levelMs += dt;
+      totalMs += dt;
+      gAnimMs = now;
+    }
 
     const Button event = pendingDirection;
     pendingDirection = Button::None;
@@ -3123,7 +4993,7 @@ void runSuperFlashyBirds(TFT_eSPI& display) {
         crouchWanted = false;
         p.running = false;
       } else if (climbing < 0 && now < stompBoostUntil) {
-        p.vy = STOMP_BOOST_VELOCITY;
+        p.vy = stompBoostVelocity(p);
         p.onGround = false;
         stompBoostUntil = 0;
         stompBoosting = true;
@@ -3194,7 +5064,7 @@ void runSuperFlashyBirds(TFT_eSPI& display) {
               lastDirectionHeld = 0;
             }
           } else if (heldMs >= THROW_HOLD_MS) {
-            throwItem(items[item], p);
+            throwItem(items[item], p, worldH);
           } else {
             crouchWanted = !crouchWanted;
           }
@@ -3299,6 +5169,20 @@ void runSuperFlashyBirds(TFT_eSPI& display) {
     if (p.onGround) gliding = false;
     const bool fell = p.y > worldH + FALL_RESET_DEPTH;
     if (fell && !inSublevel) audioPlayTone(220, 120);
+    // Whether the bird is dropping through a safe pit: noted as it passes the
+    // lowest row, so drifting sideways further down does not matter.
+    if (p.y <= worldH - TILE / 2) {
+      pitNumber = -1;
+    } else if (pitNumber < 0 && climbing < 0) {
+      for (const float at : {p.x + PLAYER_W / 2.0f, p.x,
+                             p.x + PLAYER_W - 0.01f}) {
+        pitNumber = safePitAt(columnAt(at));
+        if (pitNumber >= 0) {
+          pitCol = columnAt(at);
+          break;
+        }
+      }
+    }
 
     if (bumpedBox != nullptr) {
       knockEnemiesOn(*bumpedBox, gorillas, p.x + PLAYER_W / 2.0f);
@@ -3306,14 +5190,17 @@ void runSuperFlashyBirds(TFT_eSPI& display) {
     }
     updateItems(p, gorillas, status, now, worldH);
     gStomped = false;
+    gGliding = gliding;
     updateGorillas(gorillas, p, worldH);
     updateParticles();
     updateCorpses(worldH);
-    bool levelDone = updateObjects(p, status, now, worldH);
+    bool levelDone = updateObjects(p, status, now, worldH, gorillas);
+    updateKeys(p, gorillas, screenW, worldH, cameraYf);
+    changeBricks(gorillas, worldH);
     updateBeans(p, worldH, skyY);
     if (gStomped) {
       if (now < jumpBufferUntil) {  // pressed just before landing
-        p.vy = STOMP_BOOST_VELOCITY;
+        p.vy = stompBoostVelocity(p);
         stompBoosting = true;
         stompBoostUntil = 0;
         jumpBufferUntil = 0;
@@ -3324,13 +5211,28 @@ void runSuperFlashyBirds(TFT_eSPI& display) {
         stompBoostUntil = now + STOMP_BOOST_MS;
       }
     }
+    while (coinCount >= COINS_PER_LIFE) {
+      coinCount -= COINS_PER_LIFE;
+      ++status.lives;
+      audioPlayTone(1760, 150);
+    }
     // Being bitten or bumped knocks the bird off a vine.
     if (climbing >= 0 && (p.vx != 0 || p.vy != 0)) climbing = -1;
 
     bool gameOver = false;
-    if (fell && inSublevel && status.hp > 0) {
+    // Off the screen through a safe pit, it goes to the pit's sublevel.
+    const int pitTarget =
+        pitNumber >= 0 && mainArea != nullptr
+            ? sublevelNumbered(LEVELS[levelIndex], pitNumber)
+            : -1;
+    if (pitTarget >= 0 && status.hp > 0 && p.y - boxHeight(p) > worldH) {
+      pitNumber = -1;
+      // Coming back out, it lands beside the pit, on the side it came from.
+      enterSublevel(pitTarget, groundBeside(pitCol, p.facingRight ? -1 : 1));
+    } else if (fell && inSublevel && status.hp > 0) {
       // Falling out of a sublevel is safe: drop back in from the sky above the
       // vine that led there.
+      wipe(false, shownCameraX, shownCameraY);
       Bean carriedAlong;
       const bool bringBean = takeCarriedBean(carriedAlong);
       Item itemAlong;
@@ -3348,6 +5250,7 @@ void runSuperFlashyBirds(TFT_eSPI& display) {
       crouchWanted = false;
       gliding = false;
       climbing = -1;
+      wipeIn();
     } else if (fell || status.hp <= 0) {
       levelDone = false;  // dying on the nest does not count
       gameOver = --status.lives <= 0;
@@ -3359,6 +5262,7 @@ void runSuperFlashyBirds(TFT_eSPI& display) {
         respawn(p, worldH);
         initGorillas(gorillas, worldH);
         initObjects(worldH);
+        gKeysHeld = 0;
         snapCamera = true;
         crouchWanted = false;
         gliding = false;
@@ -3371,38 +5275,20 @@ void runSuperFlashyBirds(TFT_eSPI& display) {
           static_cast<int16_t>(lroundf((worldH - vine.y) / TILE));
       const Level& main = LEVELS[levelIndex];
       const int target = sublevelFor(*level, main, vine.col, row);
-      if (target >= 0 && mainArea != nullptr) {
-        Bean carriedAlong;
-        const bool bringBean = takeCarriedBean(carriedAlong);
-        Item itemAlong;
-        const bool bringItem = takeCarriedItem(itemAlong);
-        if (!inSublevel) {  // falling out later returns above this vine
-          vineCol = vine.col;
-          saveArea(gorillas);
-        }
-        inSublevel = true;
-        level = &main.subs[target];
-        worldH = level->rows * TILE;
-        respawn(p, worldH);
-        if (level->startRow < 0) {  // no S in the sublevel: drop in
-          p.y = min<float>(0, worldH - screenH);
-          p.onGround = false;
-        }
-        initGorillas(gorillas, worldH);
-        initObjects(worldH);
-        if (bringBean) giveCarriedBean(carriedAlong);
-        if (bringItem) giveCarriedItem(itemAlong);
-        snapCamera = true;
-        crouchWanted = false;
-        gliding = false;
-        climbing = -1;
-        jumpBufferUntil = 0;
-        audioPlayTone(1568, 150);
-      }
+      if (target >= 0 && mainArea != nullptr) enterSublevel(target, vine.col);
     }
     // Ease the sink so the bird glides on and off boxes instead of popping.
     const float sinkTarget = targetSink(p, worldH);
     visualSink += constrain(sinkTarget - visualSink, -3.0f, 3.0f);
+    // Which of the level's golden eggs are collected, even from a sublevel.
+    const Level& mainMap = LEVELS[levelIndex];
+    const bool* mainGolds =
+        inSublevel && mainArea != nullptr ? mainArea->goldTaken : goldTaken;
+    const uint8_t goldSlots = min<uint8_t>(mainMap.goldCount, 8);
+    uint8_t goldMask = 0;
+    for (uint8_t i = 0; i < goldSlots; ++i) {
+      if (mainGolds[i]) goldMask |= 1 << i;
+    }
     const Hud hud = {
         exitHeld,
         now < status.speedBoostUntil ? status.speedBoostUntil - now : 0,
@@ -3410,7 +5296,8 @@ void runSuperFlashyBirds(TFT_eSPI& display) {
         now < status.invulnUntil && (now / 100) % 2 == 0, gliding,
         climbing >= 0, visualSink,
         levelMs, totalMs,
-        crouchHoldStart != 0 && dropCued};
+        crouchHoldStart != 0 && dropCued, goldSlots, goldMask,
+        now < status.timeStopUntil ? status.timeStopUntil - now : 0};
 
     // Camera follows the player, clamped to the world. A world shorter than
     // the screen sits at the bottom of it.
@@ -3426,6 +5313,10 @@ void runSuperFlashyBirds(TFT_eSPI& display) {
       cameraYf += (wantY - cameraYf) * 0.2f;
     }
     const int16_t cameraY = static_cast<int16_t>(cameraYf);
+
+    shownHud = hud;
+    shownCameraX = cameraX;
+    shownCameraY = cameraY;
 
     const auto drawScene = [&](TFT_eSPI& target) {
       drawFrame(target, p, gorillas, cameraX, cameraY, worldH, hud);
@@ -3483,6 +5374,7 @@ void runSuperFlashyBirds(TFT_eSPI& display) {
       if (gameOver) {
         status.hp = PLAYER_MAX_HP;
         status.lives = START_LIVES;
+        coinCount = 0;
       }
       level = &LEVELS[levelIndex];
       worldH = level->rows * TILE;
@@ -3494,8 +5386,10 @@ void runSuperFlashyBirds(TFT_eSPI& display) {
       respawn(p, worldH);
       initGorillas(gorillas, worldH);
       initObjects(worldH);
+      gKeysHeld = 0;
       status.invulnUntil = 0;
       status.speedBoostUntil = 0;
+      status.timeStopUntil = 0;
       visualSink = BIRD_SINK;
       jumpBufferUntil = 0;
       lastFrame = millis();

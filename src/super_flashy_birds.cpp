@@ -3729,9 +3729,15 @@ bool updateObjects(Player& p, Status& st, uint32_t now, int16_t screenH,
             const float nextPaws = paws + nextX - r.x;
             bool safe = r.vy != 0 || level(nextPaws);
             if (!safe) {
+              // A gap narrower than a block, as between boxes a little apart,
+              // is walked across: the rest of the rat is still on the ground.
+              bool narrow = false;
+              for (int ahead = 3; ahead < TILE - 3; ahead += 3) {
+                narrow = narrow || (level(paws) && level(nextPaws + dir * ahead));
+              }
               const float ground = under(nextPaws);
-              safe = ground >= 0 && ground - r.y <= TILE + 1 &&
-                     !(level(paws) && level(nextPaws + dir * TILE));
+              safe = narrow || (ground >= 0 && ground - r.y <= TILE + 1 &&
+                                !(level(paws) && level(nextPaws + dir * TILE)));
             }
             if (safe) r.x = nextX;
           } else if (r.vy == 0 && box != 2 && !filled(front, row + 1) &&

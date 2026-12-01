@@ -73,7 +73,7 @@ are padded with air, so you don't need trailing dots.
 | `K` | MagiCcoon holding a key |
 | `y` | key (drops to the ground; touch to take it) |
 | `j` | magic bean (falls like one out of an `m` box) |
-| `A` | rat (waits until you come near, then chases you; hops up onto or drops down one block, including a cardboard box, but stops at higher drops and one-block gaps) |
+| `A` | rat (waits until you come near, then chases you; hops up onto or drops down one block, including a cardboard box, but stops at higher drops and one-block gaps; it crosses a smaller gap) |
 | `h` | red egg (refills hearts; hangs where you draw it) |
 | `z` | blue egg (speed boost; hangs where you draw it) |
 | `k` | rotten egg (looks like a red egg; a rat hatches when you come near) |

@@ -438,7 +438,8 @@ void enterStandby(bool playShutdownSound) {
     WiFi.disconnect(true);
     WiFi.mode(WIFI_OFF);
     delay(20);
-    playPowerDownSound();
+    startPowerDownSound();
+    awaitPowerDownSound();
   }
 
   digitalWrite(BACKLIGHT_PIN, LOW);

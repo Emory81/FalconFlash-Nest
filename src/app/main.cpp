@@ -415,6 +415,9 @@ Button waitForPowerButton() {
   while (true) {
     const Button button = readButtonEvent();
     if (button != Button::None) {
+      // Fanfare starts immediately so wake feels responsive; the splash can
+      // appear while it is still playing.
+      kickoffBootSound();
       // Wi-Fi starts later, in setup(), after the battery has been checked
       // with the radio still off.
       waitForButtonRelease();
@@ -1353,25 +1356,27 @@ void setup() {
   const Button wakeButton =
       otaResumeButton == 0 ? waitForPowerButton()
                            : static_cast<Button>(otaResumeButton);
-  // Measure before Wi-Fi, the screen, or any sound load the battery.
+  // Measure before Wi-Fi or the screen, with the radio still off.
   if (batteryBelowCutoff()) {
     showChargeWarningAndSleep();
   }
   setBatteryCutoffHandler(shutDownForLowBattery);
-  // Kick WiFi immediately so connect overlaps splash + boot sound.
-  // Game Mode waits until after the boot sound, then only long enough to
-  // update and fetch missing pictures.
-  if (!deviceConfig().gameModeOnly) {
-    startDeviceWiFi();
+  if (otaResumeButton != 0) {
+    kickoffBootSound();
   }
-  startBatteryMonitor();
 
   tft.init();
   tft.setRotation(DISPLAY_ROTATION);
 
   drawSplashScreen();
   digitalWrite(BACKLIGHT_PIN, HIGH);
-  playBootSound();
+  // Wi-Fi and the battery task stretch the DAC bit-bang timing; keep the radio
+  // off until the fanfare ends so the last note stays clean.
+  awaitBootSound();
+  if (!deviceConfig().gameModeOnly) {
+    startDeviceWiFi();
+  }
+  startBatteryMonitor();
   if (deviceConfig().gameModeOnly) {
     startDeviceWiFi();
     checkForFirmwareUpdate(tft, static_cast<uint8_t>(wakeButton));

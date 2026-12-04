@@ -67,6 +67,8 @@ constexpr int16_t PICKUP_MENU_TOP = 42;
 constexpr uint32_t MESSAGE_NOTIFICATION_DURATION_MS = 5000;
 constexpr uint32_t MESSAGE_NOTIFICATION_EXTRA_LINE_MS = 1500;
 constexpr uint8_t MAX_MESSAGE_NOTIFICATIONS = 4;
+
+void runOrderingWorkflow(uint8_t orderButtonNumber);
 constexpr uint8_t MESSAGE_POLL_LIMIT = 20;
 constexpr uint8_t MESSAGE_MAX_LINES = 8;
 constexpr uint8_t MESSAGE_CHARS_PER_LINE = 40;
@@ -242,6 +244,15 @@ void drawTimerSeconds(int16_t centerX, int16_t centerY, uint8_t secondsLeft) {
   char timerText[4];
   snprintf(timerText, sizeof(timerText), "%u", secondsLeft);
   tft.drawString(timerText, centerX, centerY);
+}
+
+void drawTimerCancelPrompt(int16_t centerX, int16_t centerY) {
+  tft.setTextFont(1);
+  tft.setTextSize(1);
+  tft.setTextColor(TFT_WHITE, TFT_BLACK);
+  tft.setTextDatum(TC_DATUM);
+  tft.drawString("PRESS ANY BUTTON TO CANCEL", centerX,
+                 centerY + TIMER_MAX_RADIUS + 12);
 }
 
 void drawCancelHint(int16_t centerX) {
@@ -1165,6 +1176,7 @@ void runCountdownTimer(const char* priceText, bool demoMode,
                   savedPickupLocationMask);
   drawFullTimerRing(centerX, centerY);
   drawTimerSeconds(centerX, centerY, 15);
+  drawTimerCancelPrompt(centerX, centerY);
   drawCancelHint(centerX);
   startGameAssetPrefetch();
   startGameAssetMemoryPreload();
@@ -1203,8 +1215,11 @@ void runCountdownTimer(const char* priceText, bool demoMode,
       } else if (millis() - timerHoldStartedAt >= TIMER_HOLD_ACTION_MS) {
         if (timerHoldButton == Button::Button1) {
           waitForButtonRelease();
-          runDeskMode(tft);
-          enterStandby(true);
+          if (runDeskMode(tft)) {
+            runOrderingWorkflow(orderButtonNumber);
+          } else {
+            enterStandby(true);
+          }
           return;
         }
 
@@ -1231,6 +1246,7 @@ void runCountdownTimer(const char* priceText, bool demoMode,
         lastSecondsLeft =
             static_cast<uint8_t>((currentRemainingMs + 999) / 1000);
         drawTimerSeconds(centerX, centerY, lastSecondsLeft);
+        drawTimerCancelPrompt(centerX, centerY);
         drawCancelHint(centerX);
         continue;
       }
@@ -1301,6 +1317,30 @@ void runCountdownTimer(const char* priceText, bool demoMode,
   playThankYouAnimation();
   showOrderStatus("DEMO", true);
 }
+
+void runOrderingWorkflow(uint8_t orderButtonNumber) {
+  String priceText;
+  uint8_t savedPickupLocationMask = 0;
+  DevicePriceStatus priceStatus =
+      fetchPriceWithRetry(orderButtonNumber, priceText, savedPickupLocationMask);
+  if (priceStatus == DevicePriceStatus::NeedsPairing) {
+    ensureDevicePaired(tft);
+    priceStatus = fetchPriceWithRetry(orderButtonNumber, priceText,
+                                      savedPickupLocationMask);
+  }
+  if (priceStatus != DevicePriceStatus::Success) {
+    if (priceStatus == DevicePriceStatus::Unarmed) {
+      drawButtonUnarmed(orderButtonNumber);
+    } else {
+      drawPriceUnavailable();
+    }
+    delay(2000);
+    enterStandby(false);
+    return;
+  }
+  runCountdownTimer(priceText.c_str(), false, orderButtonNumber,
+                    savedPickupLocationMask);
+}
 }  // namespace
 
 void setup() {
@@ -1350,29 +1390,7 @@ void setup() {
 
   ensureDevicePaired(tft);
   checkForFirmwareUpdate(tft, static_cast<uint8_t>(wakeButton));
-  String priceText;
-  uint8_t savedPickupLocationMask = 0;
-  const uint8_t orderButtonNumber = static_cast<uint8_t>(wakeButton);
-  DevicePriceStatus priceStatus =
-      fetchPriceWithRetry(orderButtonNumber, priceText,
-                          savedPickupLocationMask);
-  if (priceStatus == DevicePriceStatus::NeedsPairing) {
-    // The server rejected the saved token, so pair this device again.
-    ensureDevicePaired(tft);
-    priceStatus = fetchPriceWithRetry(orderButtonNumber, priceText,
-                                      savedPickupLocationMask);
-  }
-  if (priceStatus != DevicePriceStatus::Success) {
-    if (priceStatus == DevicePriceStatus::Unarmed) {
-      drawButtonUnarmed(orderButtonNumber);
-    } else {
-      drawPriceUnavailable();
-    }
-    delay(2000);
-    enterStandby(false);
-  }
-  runCountdownTimer(priceText.c_str(), false, orderButtonNumber,
-                    savedPickupLocationMask);
+  runOrderingWorkflow(static_cast<uint8_t>(wakeButton));
 }
 
 void loop() {

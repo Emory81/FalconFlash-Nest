@@ -25,6 +25,7 @@ constexpr uint16_t SPOTIFY_GREEN = 0x1DCA;  // #1DB954
 constexpr uint16_t SPOTIFY_LOGO_TRANSPARENT = 0xF81F;
 constexpr int16_t SPOTIFY_ART_RADIUS = 12;
 constexpr uint32_t PAGE_ROTATE_MS = 8000;
+constexpr uint32_t DOUBLE_TAP_MS = 350;
 constexpr uint16_t FRAME_MS = 100;
 constexpr uint8_t PAGE_COUNT = 4;
 constexpr int16_t SPOTIFY_PANEL_Y = 128;
@@ -202,8 +203,8 @@ void drawHeader(TFT_eSPI& canvas, const char* title, uint8_t page,
     canvas.setTextSize(1);
     canvas.setTextDatum(BC_DATUM);
     canvas.setTextColor(DESK_SUBTEXT, DESK_BG);
-    canvas.drawString(pageLocked ? "1 Unlock   3 Games   4 Off"
-                                 : "1 Lock   3 Games   4 Off",
+    canvas.drawString(pageLocked ? "1 Unlock  2x1 Order  3 Games  4 Off"
+                                 : "1 Lock  2x1 Order  3 Games  4 Off",
                       canvas.width() / 2, canvas.height() - 5);
     if (pageLocked) {
       drawTinyLockIcon(canvas, canvas.width() - 18, canvas.height() - 15,
@@ -657,7 +658,7 @@ void drawLoading(TFT_eSPI& display) {
 
 }  // namespace
 
-void runDeskMode(TFT_eSPI& display) {
+bool runDeskMode(TFT_eSPI& display) {
   waitForButtonRelease();
   drawLoading(display);
   prepareGameAssetsForOrderRequest();
@@ -701,6 +702,7 @@ void runDeskMode(TFT_eSPI& display) {
   DeskWeatherIcon lastWeatherIcon = DeskWeatherIcon::Unknown;
   bool lastWeatherNight = false;
   String lastWeatherCondition;
+  uint32_t lastBtn1PressAt = 0;
 
   while (true) {
     // Always poll buttons first — never blocked by HTTP on this task.
@@ -718,9 +720,18 @@ void runDeskMode(TFT_eSPI& display) {
       frame.deleteSprite();
       spotifyLogo.release();
       releaseDeskSpotifyArt(data.spotify);
-      return;
+      return false;
     }
     if (button == Button::Button1) {
+      const uint32_t now = millis();
+      if (lastBtn1PressAt != 0 && now - lastBtn1PressAt <= DOUBLE_TAP_MS) {
+        waitForButtonRelease();
+        frame.deleteSprite();
+        spotifyLogo.release();
+        releaseDeskData(data);
+        return true;
+      }
+      lastBtn1PressAt = now;
       pageLocked = !pageLocked;
       if (!pageLocked) {
         nextPageAt = millis() + PAGE_ROTATE_MS;
@@ -737,7 +748,7 @@ void runDeskMode(TFT_eSPI& display) {
       lastDrawnArt = nullptr;
       waitForButtonRelease();
       const bool powerOff = showGameMenu(display, true);
-      if (powerOff) return;
+      if (powerOff) return false;
       drawLoading(display);
       startDeviceWiFi();
       loadDeskSpotifyLogo(spotifyLogo);

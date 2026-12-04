@@ -2534,7 +2534,7 @@ void updateGorillas(Gorilla* g, Player& p, int16_t screenH) {
         if (!a.alive) continue;
       }
     } else {
-      float nextX = a.x;
+    float nextX = a.x;
       const uint8_t tall = gorillasAbove(g, i);
       if (gTimeStopped) {
         // Frozen where it is.
@@ -2544,21 +2544,21 @@ void updateGorillas(Gorilla* g, Player& p, int16_t screenH) {
                           static_cast<float>(worldW() - GORILLA_W));
         slowKnock(a.knockVx);
       } else if (a.red) {
-        const float dx = playerX - (a.x + GORILLA_W / 2.0f);
-        if (dx > CHASE_SPEED) {
-          nextX += CHASE_SPEED;
-        } else if (dx < -CHASE_SPEED) {
-          nextX -= CHASE_SPEED;
-        }
-      } else {
-        nextX += a.dir * PATROL_SPEED;
-        if (nextX > a.homeX + PATROL_RANGE) a.dir = -1;
-        if (nextX < a.homeX - PATROL_RANGE) a.dir = 1;
+      const float dx = playerX - (a.x + GORILLA_W / 2.0f);
+      if (dx > CHASE_SPEED) {
+        nextX += CHASE_SPEED;
+      } else if (dx < -CHASE_SPEED) {
+        nextX -= CHASE_SPEED;
       }
-      // Gorillas never step into a pit or up onto a platform: both feet-edges
+    } else {
+      nextX += a.dir * PATROL_SPEED;
+      if (nextX > a.homeX + PATROL_RANGE) a.dir = -1;
+      if (nextX < a.homeX - PATROL_RANGE) a.dir = 1;
+    }
+    // Gorillas never step into a pit or up onto a platform: both feet-edges
       // must stay over ground at their home level.
-      const int16_t leftCol = columnAt(nextX);
-      const int16_t rightCol = columnAt(nextX + GORILLA_W - 0.01f);
+    const int16_t leftCol = columnAt(nextX);
+    const int16_t rightCol = columnAt(nextX + GORILLA_W - 0.01f);
       const auto support = [&](int16_t col) {
         return solidTile(col, a.homeRow - 1) ||
                boxAt(col, a.homeRow - 1, screenH);
@@ -2570,7 +2570,7 @@ void updateGorillas(Gorilla* g, Player& p, int16_t screenH) {
           (tall == 0 || !areaFilled(nextX, a.groundY - GORILLA_H, GORILLA_W,
                                     tall * GORILLA_H, screenH)) &&
           gorillaPush(a, nextX, screenH)) {
-        a.x = nextX;
+      a.x = nextX;
       } else if (!gTimeStopped && stunned && a.knockVx != 0 &&
                  !support(columnAt(nextX + GORILLA_W / 2.0f)) &&
                  !areaFilled(nextX + GORILLA_INSET, a.y, GORILLA_BODY,
@@ -2580,19 +2580,19 @@ void updateGorillas(Gorilla* g, Player& p, int16_t screenH) {
         a.vy = 0;
         continue;
       } else if (!gTimeStopped && !a.red && !stunned) {
-        a.dir = -a.dir;
-      }
+      a.dir = -a.dir;
+    }
 
       if (!gTimeStopped) {
         if (!stunned && a.y >= a.groundY && a.vy >= 0 &&
             random(GORILLA_HOP_ONE_IN) == 0) {
-          a.vy = GORILLA_HOP_VELOCITY;
-        }
-        a.vy += GRAVITY;
-        a.y += a.vy;
-        if (a.y >= a.groundY) {
-          a.y = a.groundY;
-          a.vy = 0;
+      a.vy = GORILLA_HOP_VELOCITY;
+    }
+    a.vy += GRAVITY;
+    a.y += a.vy;
+    if (a.y >= a.groundY) {
+      a.y = a.groundY;
+      a.vy = 0;
           gorillaIntoHole(a, screenH);
         }
       }
@@ -5162,51 +5162,51 @@ void runSuperFlashyBirds(TFT_eSPI& display) {
       const float maxSpeed =
           p.ducking ? CROUCH_SPEED : (p.running ? RUN_SPEED : WALK_SPEED) * speedMul;
       if (wantLeft || wantRight) {
-        const float dir = wantLeft ? -1.0f : 1.0f;
-        p.facingRight = !wantLeft;
-        const float accel = p.onGround ? ACCEL : AIR_ACCEL;
-        p.vx += dir * accel;
-        if (fabsf(p.vx) > maxSpeed) {
-          p.vx = dir * maxSpeed;
-        }
-      } else if (p.onGround && !coasting) {
-        p.vx = p.vx > 0 ? max(0.0f, p.vx - GROUND_FRICTION)
-                        : min(0.0f, p.vx + GROUND_FRICTION);
-      }  // no friction in the air: momentum carries the jump
+      const float dir = wantLeft ? -1.0f : 1.0f;
+      p.facingRight = !wantLeft;
+      const float accel = p.onGround ? ACCEL : AIR_ACCEL;
+      p.vx += dir * accel;
+      if (fabsf(p.vx) > maxSpeed) {
+        p.vx = dir * maxSpeed;
+      }
+    } else if (p.onGround && !coasting) {
+      p.vx = p.vx > 0 ? max(0.0f, p.vx - GROUND_FRICTION)
+                      : min(0.0f, p.vx + GROUND_FRICTION);
+    }  // no friction in the air: momentum carries the jump
       if (p.ducking && p.onGround && fabsf(p.vx) > maxSpeed) {
         // Crouching while moving fast: slow down to the crouch walking speed.
         p.vx = p.vx > 0 ? max(maxSpeed, p.vx - GROUND_FRICTION)
                         : min(-maxSpeed, p.vx + GROUND_FRICTION);
       }
 
-      // Jump (variable height) and gravity.
-      if (p.onGround && now < jumpBufferUntil) {
-        jumpBufferUntil = 0;
-        p.vy = JUMP_VELOCITY;
-        p.onGround = false;
-        audioPlayTone(660, 25);
-      }
+    // Jump (variable height) and gravity.
+    if (p.onGround && now < jumpBufferUntil) {
+      jumpBufferUntil = 0;
+      p.vy = JUMP_VELOCITY;
+      p.onGround = false;
+      audioPlayTone(660, 25);
+    }
       if (p.vy >= 0) stompBoosting = false;
       if (!wantJump && !stompBoosting && p.vy < JUMP_CUT_VELOCITY) {
-        p.vy = JUMP_CUT_VELOCITY;
-      }
+      p.vy = JUMP_CUT_VELOCITY;
+    }
       // Gliding cuts gravity (and the fall speed) while the bird is falling.
       p.vy += (gliding && p.vy >= 0) ? GRAVITY * GLIDE_GRAVITY_FACTOR : GRAVITY;
       const float maxFall = gliding ? MAX_FALL * GLIDE_MAX_FALL_FACTOR : MAX_FALL;
       if (p.vy > maxFall) p.vy = maxFall;
 
-      const float prevX = p.x;
+    const float prevX = p.x;
       // Gliding covers more ground; vx itself is untouched, so the extra speed
       // ends as soon as the glide does.
       p.x += gliding ? p.vx * GLIDE_SPEED_FACTOR : p.vx;
-      if (p.onGround && !p.ducking && fabsf(p.vx) > 0.3f) {
-        p.stride += p.running ? RUN_FRAMES_PER_TICK : WALK_FRAMES_PER_TICK;
-      } else if (p.onGround) {
-        p.stride = 0;  // start every walk from the first frame
-      }
-      p.y += p.vy;
+    if (p.onGround && !p.ducking && fabsf(p.vx) > 0.3f) {
+      p.stride += p.running ? RUN_FRAMES_PER_TICK : WALK_FRAMES_PER_TICK;
+    } else if (p.onGround) {
+      p.stride = 0;  // start every walk from the first frame
+    }
+    p.y += p.vy;
 
-      // Keep the player inside the world's left and right bounds in the air.
+    // Keep the player inside the world's left and right bounds in the air.
       // A gliding bird keeps its speed against a wall, and goes on once past it.
       if (p.x < 0) { p.x = 0; if (!gliding) p.vx = 0; }
       if (p.x + PLAYER_W > worldW()) {
@@ -5214,8 +5214,8 @@ void runSuperFlashyBirds(TFT_eSPI& display) {
         if (!gliding) p.vx = 0;
       }
 
-      // Land on a surface under the bird's center (a pit has none), bump the
-      // head on tile undersides, and block the sides of solid tiles.
+    // Land on a surface under the bird's center (a pit has none), bump the
+    // head on tile undersides, and block the sides of solid tiles.
       p.onGround = landOnSurface(p, worldH);
       breakBricksAhead(p, prevX, gorillas);
       resolveWalls(p, prevX, worldH, gliding && !p.onGround);

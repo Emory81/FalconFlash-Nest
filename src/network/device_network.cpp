@@ -42,6 +42,8 @@ bool wifiStarted = false;
 bool wifiHintActive = false;
 uint32_t wifiAttemptStartedAt = 0;
 
+bool connectToWiFi(uint32_t maxWaitMs = WIFI_RETRY_MS);
+
 void drawCenteredText(TFT_eSPI& display, const char* text, uint8_t size,
                       int16_t y) {
   display.setTextFont(1);
@@ -59,6 +61,11 @@ void drawPairingScreen(TFT_eSPI& display, const String& code,
   drawCenteredText(display, code.c_str(), 4, 106);
   drawCenteredText(display, "Go to: falconflash.co/nest", 1, 146);
   drawCenteredText(display, status, 1, 174);
+}
+
+void drawNetworkWaitScreen(TFT_eSPI& display, const char* status) {
+  display.fillScreen(TFT_BLACK);
+  drawCenteredText(display, status, 2, display.height() / 2);
 }
 
 String extractJsonString(const String& json, const char* key) {
@@ -262,14 +269,14 @@ void saveWiFiHint() {
   preferences.end();
 }
 
-bool connectToWiFi() {
+bool connectToWiFi(uint32_t maxWaitMs) {
   if (WiFi.status() == WL_CONNECTED) {
     saveWiFiHint();
     return true;
   }
 
   if (!wifiStarted) {
-    WiFi.mode(WIFI_STA);
+    ::startDeviceWiFi();
     WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
     wifiStarted = true;
     wifiAttemptStartedAt = millis();

@@ -43,12 +43,17 @@ void kickoffBootSound() {
   }
   started = true;
   bootSoundActive = true;
-  xTaskCreatePinnedToCore(bootSoundTask, "boot_snd", 3072, nullptr, 3, nullptr,
-                          1);
+  if (xTaskCreatePinnedToCore(bootSoundTask, "boot_snd", 3072, nullptr, 3,
+                              nullptr, 1) != pdPASS) {
+    bootSoundActive = false;
+    playBootSoundBlocking();
+  }
 }
 
 void awaitBootSound() {
-  while (bootSoundActive) {
+  const uint32_t deadline = millis() + 900;
+  while (bootSoundActive && millis() < deadline) {
     delay(5);
   }
+  bootSoundActive = false;
 }

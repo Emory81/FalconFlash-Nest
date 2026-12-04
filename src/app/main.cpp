@@ -265,10 +265,12 @@ void drawCancelHint(int16_t centerX) {
 }
 
 bool detectDemoMode() {
-  // Keep the logo visible while Wi-Fi is starting. A deliberate BTN2 hold
-  // enters demo mode; a normal BTN2 press remains the order-button choice.
+  // A deliberate BTN2 hold enters demo mode; a normal BTN2 press remains the
+  // order-button choice. Do not wait on Wi-Fi here — a bad AP strandeds the
+  // splash on the logo forever.
   uint32_t button2HeldSince = 0;
-  while (true) {
+  const uint32_t deadline = millis() + DEMO_HOLD_MS + 500;
+  while (millis() < deadline) {
     const Button button = readButton();
     if (button == Button::Button2) {
       if (button2HeldSince == 0) {
@@ -279,12 +281,13 @@ bool detectDemoMode() {
       }
     } else {
       button2HeldSince = 0;
-    }
-    if (deviceWiFiConnected() && button == Button::None) {
-      return false;
+      if (button == Button::None) {
+        return false;
+      }
     }
     delay(10);
   }
+  return false;
 }
 
 void drawProcessingOrder() {

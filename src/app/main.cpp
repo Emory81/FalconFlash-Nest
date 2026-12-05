@@ -1314,7 +1314,6 @@ void runCountdownTimer(const char* priceText, bool demoMode,
       enterStandby(false);
       return;
     }
-    startGameAssetMemoryPreload();
     OrderStatus initialOrderStatus = {};
     playThankYouAnimation(&orderId, &initialOrderStatus);
     showOrderStatus(orderId, false, &initialOrderStatus);

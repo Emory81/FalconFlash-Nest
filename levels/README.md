@@ -4,6 +4,11 @@ Each level is a plain text file in this folder: `level1.txt`, `level2.txt`, ...
 The game plays them in order (natural order, so `level10.txt` comes after
 `level9.txt`) and loops back to level 1 after the last one.
 
+Reaching a nest shows the level's results. Button 1 redoes the level (hearts,
+lives and coins go back to how it began, and the total time runs on), 2
+restarts the game, 3 leaves it and 4 goes on. The best time is the fastest
+total through every level, saved on the device.
+
 **To add a level:** copy an existing file, edit it, save it as the next number,
 and build/upload as usual. PlatformIO converts the text files automatically
 before every build. To check a map without flashing, run:
@@ -73,7 +78,7 @@ are padded with air, so you don't need trailing dots.
 | `K` | MagiCcoon holding a key |
 | `y` | key (drops to the ground; touch to take it) |
 | `j` | magic bean (falls like one out of an `m` box) |
-| `A` | rat (waits until you come near, then chases you; hops up onto or drops down one block, including a cardboard box, but stops at higher drops and one-block gaps; it crosses a smaller gap) |
+| `A` | rat (waits until you come near, then chases you; hops up onto or drops down one block, including a cardboard box, but stops at higher drops and one-block gaps; it crosses a smaller gap; one drawn with nothing below it floats there until it wakes, then falls) |
 | `h` | red egg (refills hearts; hangs where you draw it) |
 | `z` | blue egg (speed boost; hangs where you draw it) |
 | `k` | rotten egg (looks like a red egg; a rat hatches when you come near) |

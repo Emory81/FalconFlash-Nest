@@ -1,6 +1,7 @@
 #include "super_flashy_birds.h"
 
 #include <Arduino.h>
+#include <Preferences.h>
 
 #include <cmath>
 #include <cstdlib>
@@ -552,6 +553,19 @@ bool coinTaken[LEVEL_MAX_COINS];
 uint16_t coinCount = 0;
 // Green eggs placed in the map: each one is an extra life.
 bool greenTaken[LEVEL_MAX_GREENS];
+
+// What this attempt has collected in each area (the main map, then each
+// sublevel), for the end of level screen. The flags above only cover the area
+// being played, and a sublevel's start over on every visit, so an egg picked up
+// twice still counts once.
+constexpr uint8_t AREA_MAX = 11;  // the main map and sublevels 0-9
+uint8_t goldGot[AREA_MAX];        // bit i: that area's golden egg i
+uint8_t infinityGot[AREA_MAX];    // how many infinity eggs
+
+void clearEggRecord() {
+  memset(goldGot, 0, sizeof(goldGot));
+  memset(infinityGot, 0, sizeof(infinityGot));
+}
 
 // ---- Magic beans and vines --------------------------------------------------
 // A bean box pushes out a bean. Walking into it sprouts a vine up to the top of
@@ -3683,6 +3697,9 @@ bool updateObjects(Player& p, Status& st, uint32_t now, int16_t screenH,
     if (r.vy >= 0 && surface >= 0 && r.y >= surface) {
       r.y = surface;
       r.vy = 0;
+    } else if (r.asleep && surface < 0) {
+      r.y = prevY;  // asleep over a bottomless drop: it waits where it is
+      r.vy = 0;
     }
     if (r.y > screenH + FALL_RESET_DEPTH) {
       r.active = false;
@@ -4689,7 +4706,7 @@ void pixelate(uint8_t* frame, int16_t w, int16_t rows, int16_t top,
   }
 }
 
-// Big centered message over the game (level complete).
+// Big centered message over the game (game over).
 void drawBanner(TFT_eSPI& d, const char* line1, const char* line2,
                 const char* line3) {
   const int16_t w = d.width() - 40;
@@ -4704,6 +4721,157 @@ void drawBanner(TFT_eSPI& d, const char* line1, const char* line2,
   d.setTextColor(TFT_WHITE, TFT_BLACK);
   d.drawString(line2, d.width() / 2, y + 32);
   d.drawString(line3, d.width() / 2, y + 50);
+}
+
+// Add what has been collected in the area being played to the level's record.
+void recordEggs(const Level& main) {
+  const int area = level == &main ? 0 : 1 + static_cast<int>(level - main.subs);
+  if (area < 0 || area >= AREA_MAX) return;
+  for (uint8_t i = 0; i < level->goldCount; ++i) {
+    if (goldTaken[i]) goldGot[area] |= 1 << i;
+  }
+  infinityGot[area] = max(infinityGot[area], infinityCount);
+}
+
+// ---- End of level screen ----------------------------------------------------
+constexpr const char* SAVE_SPACE = "sfbirds";
+constexpr const char* BEST_KEY = "bestMs";  // fastest run through every level
+
+// The best saved time, or 0 if no run has been finished. `finishedMs` is the
+// time of a run that has just been finished (0 if none), saved if it is faster.
+uint32_t bestRunTime(uint32_t finishedMs, bool& newBest) {
+  Preferences preferences;
+  preferences.begin(SAVE_SPACE, false);
+  uint32_t best = preferences.getUInt(BEST_KEY, 0);
+  newBest = finishedMs > 0 && (best == 0 || finishedMs < best);
+  if (newBest) {
+    best = finishedMs;
+    preferences.putUInt(BEST_KEY, best);
+  }
+  preferences.end();
+  return best;
+}
+
+// Drawn straight to the screen: it does not move.
+void drawLevelEnd(TFT_eSPI& d, const Level& main, uint8_t number, bool last,
+                  uint32_t levelMs, uint32_t totalMs, int lives) {
+  constexpr uint16_t BACK = 0x0008;  // dark blue
+  constexpr int16_t LEFT = 14;
+  constexpr int16_t ROW = 22;
+  constexpr int16_t STEP = 18;  // between egg pictures
+  const int16_t right = d.width() - LEFT;
+  gCameraY = 0;
+  gClipTop = 0;
+  gClipBottom = d.height();
+  d.fillScreen(BACK);
+  d.setTextFont(1);
+  d.setTextSize(2);
+
+  char text[32];
+  d.setTextDatum(TC_DATUM);
+  d.setTextColor(TFT_YELLOW, BACK);
+  if (last) {
+    snprintf(text, sizeof(text), "ALL LEVELS COMPLETE!");
+  } else {
+    snprintf(text, sizeof(text), "LEVEL %d COMPLETE!", number);
+  }
+  d.drawString(text, d.width() / 2, 8);
+
+  int16_t y = 36;
+  const auto row = [&](const char* label, const char* value, uint16_t color) {
+    d.setTextDatum(TL_DATUM);
+    d.setTextColor(TFT_WHITE, BACK);
+    d.drawString(label, LEFT, y);
+    d.setTextDatum(TR_DATUM);
+    d.setTextColor(color, BACK);
+    d.drawString(value, right, y);
+    y += ROW;
+  };
+  formatTime(text, sizeof(text), levelMs);
+  row("Level time", text, TFT_WHITE);
+  formatTime(text, sizeof(text), totalMs);
+  row("Total time", text, TFT_WHITE);
+  bool newBest = false;
+  const uint32_t best = bestRunTime(last ? totalMs : 0, newBest);
+  if (best > 0) {
+    formatTime(text, sizeof(text), best);
+  } else {
+    snprintf(text, sizeof(text), "--");
+  }
+  row(newBest ? "NEW BEST TIME!" : "Best time", text,
+      newBest ? TFT_YELLOW : TFT_WHITE);
+
+  // Golden eggs: every one in the level, dark if it was missed.
+  uint8_t golds = 0;
+  uint16_t got = 0;  // bit i: the i-th egg shown has been collected
+  uint16_t infinities = 0;
+  for (uint8_t area = 0; area <= main.subCount && area < AREA_MAX; ++area) {
+    const Level& map = area == 0 ? main : main.subs[area - 1];
+    for (uint8_t i = 0; i < map.goldCount && golds < 8; ++i, ++golds) {
+      if ((goldGot[area] >> i) & 1) got |= 1 << golds;
+    }
+    infinities += infinityGot[area];
+  }
+  uint16_t dark[EGG_SIZE * EGG_SIZE];
+  if (sfbGoldEgg != nullptr) darkenTile(sfbGoldEgg, dark);
+  row("Golden eggs", golds == 0 ? "--" : "", TFT_WHITE);
+  for (uint8_t i = 0; i < golds && sfbGoldEgg != nullptr; ++i) {
+    drawScaled(d, right - STEP * (golds - i) + 2, y - ROW, 16, 16,
+               (got >> i) & 1 ? sfbGoldEgg : dark, false, EGG_SIZE, 1);
+  }
+  // Infinity eggs: only the ones collected, never how many there are.
+  if (infinities == 0) {
+    row("Infinity eggs", "--", TFT_WHITE);
+  } else if (infinities <= 6) {
+    row("Infinity eggs", "", TFT_WHITE);
+    for (uint16_t i = 0; i < infinities; ++i) {
+      drawScaled(d, right - STEP * (infinities - i) + 2, y - ROW, 16, 16,
+                 sfbInfinityEgg, false, EGG_SIZE, 1);
+    }
+  } else {  // too many to line up
+    snprintf(text, sizeof(text), "x%u", infinities);
+    row("Infinity eggs", text, TFT_WHITE);
+    drawScaled(d, right - d.textWidth(text) - STEP, y - ROW, 16, 16,
+               sfbInfinityEgg, false, EGG_SIZE, 1);
+  }
+  snprintf(text, sizeof(text), "%d", lives);
+  row("Lives", text, TFT_WHITE);
+  snprintf(text, sizeof(text), "%u", coinCount);
+  row("Coins", text, TFT_WHITE);
+
+  // What each button does, in the order the buttons sit.
+  const char* const actions[4] = {"Redo", "Restart", "Quit",
+                                  last ? "Level 1" : "Next"};
+  const int16_t slot = d.width() / 4;
+  const int16_t top = d.height() - 42;
+  d.setTextDatum(TC_DATUM);
+  for (uint8_t i = 0; i < 4; ++i) {
+    const int16_t x = i * slot;
+    d.fillRoundRect(x + 2, top, slot - 4, 40, 5, TFT_BLACK);
+    d.drawRoundRect(x + 2, top, slot - 4, 40, 5, TFT_YELLOW);
+    snprintf(text, sizeof(text), "%d", i + 1);
+    d.setTextSize(2);
+    d.setTextColor(TFT_YELLOW, TFT_BLACK);
+    d.drawString(text, x + slot / 2, top + 5);
+    d.setTextSize(1);
+    d.setTextColor(TFT_WHITE, TFT_BLACK);
+    d.drawString(actions[i], x + slot / 2, top + 27);
+  }
+  d.setTextSize(1);
+}
+
+// A fresh press of any button. Whatever was held at the nest does not count.
+Button waitForChoice() {
+  delay(500);  // so mashing jump does not skip the screen
+  waitForButtonRelease();
+  readButtonEvent();
+  Button choice = Button::None;
+  while (choice == Button::None) {
+    delay(10);
+    choice = readButtonEvent();
+  }
+  waitForButtonRelease();
+  return choice;
 }
 
 void respawn(Player& p, int16_t screenH) {
@@ -4856,6 +5024,11 @@ void runSuperFlashyBirds(TFT_eSPI& display) {
   gKeysHeld = 0;
   coinCount = 0;  // from here on they carry over, through levels and deaths
   Status status = {PLAYER_MAX_HP, 0, 0, START_LIVES};
+  // What the bird had when this level began, for redoing it.
+  int startHp = status.hp;
+  int startLives = status.lives;
+  uint16_t startCoins = 0;
+  clearEggRecord();
   float visualSink = BIRD_SINK;
 
   // Double-press detection: when a direction button is pressed again within
@@ -4982,7 +5155,7 @@ void runSuperFlashyBirds(TFT_eSPI& display) {
     }
     lastFrame = now;
 
-    // Level and total timers (a long stall, like the level-complete banner,
+    // Level and total timers (a long stall, like the end of level screen,
     // does not count).
     const uint32_t dt = min<uint32_t>(now - lastTick, 100);
     lastTick = now;
@@ -5254,6 +5427,7 @@ void runSuperFlashyBirds(TFT_eSPI& display) {
     updateKeys(p, gorillas, screenW, worldH, cameraYf);
     changeBricks(gorillas, worldH);
     updateBeans(p, worldH, skyY);
+    recordEggs(LEVELS[levelIndex]);
     if (gStomped) {
       if (now < jumpBufferUntil) {  // pressed just before landing
         p.vy = stompBoostVelocity(p);
@@ -5318,6 +5492,7 @@ void runSuperFlashyBirds(TFT_eSPI& display) {
         respawn(p, worldH);
         initGorillas(gorillas, worldH);
         initObjects(worldH);
+        clearEggRecord();
         gKeysHeld = 0;
         snapCamera = true;
         crouchWanted = false;
@@ -5376,22 +5551,7 @@ void runSuperFlashyBirds(TFT_eSPI& display) {
 
     const auto drawScene = [&](TFT_eSPI& target) {
       drawFrame(target, p, gorillas, cameraX, cameraY, worldH, hud);
-      if (levelDone) {
-        char title[40], levelTime[16], totalTime[16], times[40];
-        if (level->goldCount > 0) {
-          snprintf(title, sizeof(title), "Level %d complete!  Eggs %d/%d",
-                   levelIndex + 1, goldCount, level->goldCount);
-        } else {
-          snprintf(title, sizeof(title), "Level %d complete!", levelIndex + 1);
-        }
-        formatTime(levelTime, sizeof(levelTime), levelMs);
-        formatTime(totalTime, sizeof(totalTime), totalMs);
-        snprintf(times, sizeof(times), "Level %s   Total %s", levelTime,
-                 totalTime);
-        const bool last = levelIndex + 1 == LEVEL_COUNT;
-        drawBanner(target, title, times,
-                   last ? "All done! Back to level 1" : "Loading next level");
-      } else if (gameOver) {
+      if (gameOver) {
         drawBanner(target, "Game over", "Out of lives", "Back to level 1");
       }
     };
@@ -5422,16 +5582,43 @@ void runSuperFlashyBirds(TFT_eSPI& display) {
 
     if (levelDone || gameOver) {
       audioPlayTone(gameOver ? 160 : 1320, gameOver ? 300 : 80);
-      delay(1800);
+      Button choice = Button::None;
+      if (gameOver) {
+        delay(1800);
+      } else {
+        delay(600);  // a moment on the nest first
+        drawLevelEnd(display, LEVELS[levelIndex], levelIndex + 1,
+                     levelIndex + 1 == LEVEL_COUNT, levelMs, totalMs,
+                     status.lives);
+        choice = waitForChoice();
+        if (choice == Button::Button3) break;  // leave the game
+      }
       lastTick = millis();
       levelMs = 0;
-      levelIndex = gameOver ? 0 : (levelIndex + 1) % LEVEL_COUNT;
-      if (levelIndex == 0) totalMs = 0;  // a new run
-      if (gameOver) {
+      if (gameOver || choice == Button::Button2) {  // restart the game
+        levelIndex = 0;
+        totalMs = 0;
         status.hp = PLAYER_MAX_HP;
         status.lives = START_LIVES;
         coinCount = 0;
+      } else if (choice == Button::Button1) {
+        // Redo: hearts, lives and coins go back; the total time runs on.
+        status.hp = startHp;
+        status.lives = startLives;
+        coinCount = startCoins;
+      } else {
+        levelIndex = (levelIndex + 1) % LEVEL_COUNT;
+        if (levelIndex == 0) totalMs = 0;  // a new run
       }
+      startHp = status.hp;
+      startLives = status.lives;
+      startCoins = coinCount;
+      clearEggRecord();
+      pendingDirection = Button::None;
+      pendingJump = false;
+      pendingCrouch = false;
+      exitHeldSince = 0;
+      lastDirectionHeld = 0;
       level = &LEVELS[levelIndex];
       worldH = level->rows * TILE;
       inSublevel = false;

@@ -264,12 +264,16 @@ def parse_map(lines, is_sub):
     def holds(col, row):  # ground, or a brick or mystery box
         return row >= 0 and (is_solid(col, row) or cell(col, row) in BOXES)
 
-    def stand_row(what, col, row):
+    def stand_row(what, col, row, may_float=False):
         """Row of the cell the thing ends up in: it drops onto the first
-        ground below (so it can float a little in the map)."""
+        ground below (so it can float a little in the map). With nothing
+        below, may_float leaves it where it is drawn."""
+        drawn = row
         while row > 0 and not holds(col, row - 1):
             row -= 1
         if row == 0:  # fell all the way: nothing below to stand on
+            if may_float:
+                return drawn
             raise LevelError(f"{what} at column {col + 1} has no ground underneath")
         return row
 
@@ -319,7 +323,7 @@ def parse_map(lines, is_sub):
             elif ch == "k":
                 loose.append((col, stand_row("k (rotten egg)", col, row), 2))
             elif ch == "A":
-                loose.append((col, stand_row("A (rat)", col, row), 3))
+                loose.append((col, stand_row("A (rat)", col, row, may_float=True), 3))
             elif ch == "V":
                 loose.append((col, row, 4))  # stays where it is drawn
             elif ch == "j":

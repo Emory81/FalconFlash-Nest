@@ -667,7 +667,7 @@ constexpr uint8_t GOLF_MAX_PORTALS = 18;
 constexpr float GOLF_PORTAL_R = 8.0f;  // the egg's middle this close goes in
 
 // The egg goes in one portal and comes out of the one linked to it, keeping
-// its speed. It cannot go back in until it has left the one it came out of.
+// its speed, but leaving the way that portal faces. It cannot go back in until it has left the one it came out of.
 void golfPortals(GolfBall& b, const GolfPortal* portals, uint8_t count) {
   int8_t inside = -1;
   bool near = false;
@@ -683,6 +683,14 @@ void golfPortals(GolfBall& b, const GolfPortal* portals, uint8_t count) {
     if (j != inside && portals[j].id == portals[inside].id) {
       b.x = portals[j].x;
       b.y = portals[j].y;
+      // The speed stays the same; it leaves the way the exit portal faces.
+      const float fx = portals[j].ax, fy = portals[j].ay;
+      if (fx != 0 || fy != 0) {
+        const float speed = sqrtf(b.vx * b.vx + b.vy * b.vy);
+        const float len = sqrtf(fx * fx + fy * fy);
+        b.vx = speed * fx / len;
+        b.vy = speed * fy / len;
+      }
       b.portal = j + 1;
       b.warped = true;
       return;

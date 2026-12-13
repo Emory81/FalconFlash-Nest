@@ -72,7 +72,8 @@ count back at zero (and the bricks back).
   other way the egg passes through. One that touches grass, or another grassy
   block, is drawn grassy. Gorillas and frogs walk through them.
 - **Portals:** the egg goes into a portal and comes out of the other with the
-  same digit, with its speed, and cannot go back in until it has left that
+  same digit, at the same speed but leaving the way that portal faces (its
+  direction is kept if the exit is boxed in), and cannot go back in until it has left that
   one. Each digit must be used twice (up to nine pairs).
   A portal is drawn in front of the blocks around it: whichever of grass, dirt,
   white background, wood or cloud more of its four neighbours are than open air

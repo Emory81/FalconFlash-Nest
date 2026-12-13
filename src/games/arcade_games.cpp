@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <memory>
 
 #include "audio/audio_helper.h"
@@ -600,14 +601,49 @@ constexpr int16_t GOLF_TILE = 16;
 constexpr uint16_t GOLF_GOLD = 0xFEA0;
 constexpr uint16_t GOLF_SILVER = 0xC618;
 
+// Sand is yellow grass: solid, but soft, and a flap off it goes up only half
+// as fast. Dark green grass is soft too, and a flap off it only goes sideways.
+constexpr float GOLF_SAND_DRAG = 0.94f;
+// A brick breaks when the egg runs into it faster than this, and what is left
+// of its speed after each one.
+constexpr float GOLF_BRICK_SPEED = 0.7f;
+constexpr float GOLF_BRICK_SLOW = 0.55f;
+// Gorillas and frogs knock the egg away at least this fast.
+constexpr float GOLF_FOE_BOUNCE = 4.2f;
+constexpr uint16_t GOLF_MAX_CELLS = 12000;  // columns x rows (build_golf.py)
+constexpr uint8_t GOLF_MAX_FOES = 24;
+// As in Flashy Birds: the same gravity, hops and patrol.
+constexpr float GOLF_FOE_GRAVITY = 0.7f;
+constexpr float GOLF_GORILLA_HOP = -4.2f;
+constexpr int GOLF_GORILLA_HOP_ONE_IN = 60;  // per frame
+constexpr float GOLF_FROG_HOP = -8.2f;
+constexpr float GOLF_PATROL_RANGE = 6 * 16.0f;  // each way from where it starts
+constexpr float GOLF_PATROL_SPEED = 1.1f;
+constexpr float GOLF_NO_FLOOR = 1e9f;
+
 struct GolfBall {
   float x, y, vx, vy;
   uint8_t thrust;  // frames of push left from the last flap
   int8_t side;     // -1 or 1, the way that flap went
+  bool sand;       // it was held up by sand last frame
+  bool dark;       // it was held up by dark grass last frame
+  bool flat;       // the last flap was off dark grass: no lift
+  bool weak;       // the last flap was off sand: half the lift
+  bool drowned;    // its middle is in water
+  bool ramp;       // it was held up by a ramp last frame
+  uint8_t broke;   // bricks broken this frame
+  bool bounced;    // knocked by a gorilla or frog this frame
+  uint8_t portal;  // 1 + the portal it came out of, until it leaves it
+  bool warped;     // went through a portal this frame
 };
 
 void golfFlap(GolfBall& b, int8_t side) {
-  b.vy = max(min(b.vy, 0.0f) * GOLF_KEEP_RISE - GOLF_FLAP_UP, -GOLF_MAX_RISE);
+  b.flat = b.dark;
+  b.weak = b.sand && !b.dark;
+  if (!b.flat) {
+    b.vy = max(min(b.vy, 0.0f) * GOLF_KEEP_RISE - GOLF_FLAP_UP, -GOLF_MAX_RISE);
+    if (b.weak) b.vy *= 0.5f;
+  }
   if (b.vx * side < 0) b.vx *= GOLF_TURN_KEEP;
   const float push = GOLF_FLAP_PUSH + GOLF_BUILD * max(b.vx * side, 0.0f);
   b.vx = constrain(b.vx + side * push, -GOLF_MAX_SPEED, GOLF_MAX_SPEED);
@@ -617,16 +653,185 @@ void golfFlap(GolfBall& b, int8_t side) {
 
 struct GolfHole {
   int16_t x, y;  // top-left of the two tiles the cup is set into
+  bool active;
+  bool secret;   // the black-flag hole: a secret exit
 };
 
-char golfAt(const GolfLevel& level, int16_t col, int16_t row) {
-  if (col < 0 || col >= level.columns || row < 0 || row >= GOLF_ROWS) return '.';
-  return level.rows[row][col];
+// One end of a pair of portals; x and y are its middle.
+struct GolfPortal {
+  int16_t x, y;
+  uint8_t id;  // 1 to 9: the two with the same number are linked
+  int8_t ax, ay;  // which way the open air is: -1, 0 or 1 across and down
+};
+constexpr uint8_t GOLF_MAX_PORTALS = 18;
+constexpr float GOLF_PORTAL_R = 8.0f;  // the egg's middle this close goes in
+
+// The egg goes in one portal and comes out of the one linked to it, keeping
+// its speed. It cannot go back in until it has left the one it came out of.
+void golfPortals(GolfBall& b, const GolfPortal* portals, uint8_t count) {
+  int8_t inside = -1;
+  bool near = false;
+  for (uint8_t i = 0; i < count; ++i) {
+    const float dx = b.x - portals[i].x, dy = b.y - portals[i].y;
+    const float d2 = dx * dx + dy * dy;
+    if (d2 < GOLF_PORTAL_R * GOLF_PORTAL_R && inside < 0) inside = i;
+    if (d2 < 12.0f * 12.0f) near = true;
+  }
+  if (!near) b.portal = 0;
+  if (inside < 0 || b.portal != 0) return;
+  for (uint8_t j = 0; j < count; ++j) {
+    if (j != inside && portals[j].id == portals[inside].id) {
+      b.x = portals[j].x;
+      b.y = portals[j].y;
+      b.portal = j + 1;
+      b.warped = true;
+      return;
+    }
+  }
 }
 
-// Push the egg out of one solid rectangle, bouncing it. True if it is now
-// being held up by it.
-bool golfHit(GolfBall& b, float rx, float ry, float rw, float rh) {
+// The map as it is now: a copy of the level, as bricks break.
+struct GolfGrid {
+  char* cells;
+  uint16_t columns;
+  uint8_t rows;  // from the top; the last is the bottom of the map
+  char at(int16_t col, int16_t row) const {
+    if (col < 0 || col >= columns || row < 0 || row >= rows) return '.';
+    return cells[row * columns + col];
+  }
+  // A portal's cell holds the block behind it with the top bit set: drawn, but
+  // not solid (nothing compares equal to it). base() takes the bit off.
+  char base(int16_t col, int16_t row) const { return at(col, row) & 0x7F; }
+  void clear(int16_t col, int16_t row) { cells[row * columns + col] = '.'; }
+};
+
+// Grass (dark too), dirt, bricks, clouds, sand and wood hold things up.
+bool golfSolid(char tile) {
+  return tile == 'X' || tile == 'H' || tile == 'B' || tile == 'C' ||
+         tile == 'Y' || tile == '=' || tile == 'D';
+}
+
+enum : uint8_t { GOLF_GORILLA, GOLF_RED_GORILLA, GOLF_FROG };
+
+// A gorilla or frog. x is its middle and y its feet.
+struct GolfFoe {
+  bool active;
+  bool air;
+  uint8_t kind;
+  uint8_t wait;  // frog: frames until the next hop
+  int8_t dir;    // red gorilla: the way it walks
+  float x, y, vy;
+  float homeX;
+};
+
+float golfFoeHalfWidth(uint8_t kind) { return kind == GOLF_FROG ? 10.0f : 8.0f; }
+float golfFoeHeight(uint8_t kind) { return kind == GOLF_FROG ? 18.0f : 20.0f; }
+
+// The top of the first solid tile at or below y, under the span left..right.
+float golfFloorBelow(const GolfGrid& grid, float left, float right, float y) {
+  const int16_t first = static_cast<int16_t>(floorf(left / GOLF_TILE));
+  const int16_t last = static_cast<int16_t>(floorf(right / GOLF_TILE));
+  for (int16_t r = max<int16_t>(0, static_cast<int16_t>(ceilf(y / GOLF_TILE - 0.001f)));
+       r < grid.rows; ++r) {
+    for (int16_t c = first; c <= last; ++c) {
+      if (golfSolid(grid.at(c, r))) return r * static_cast<float>(GOLF_TILE);
+    }
+  }
+  return GOLF_NO_FLOOR;
+}
+
+// One frame for a gorilla or frog. Normal gorillas stay put and hop now and
+// then, red ones also walk back and forth, and frogs jump straight up and down.
+void golfFoeStep(GolfFoe& e, const GolfGrid& grid) {
+  if (!e.active) return;
+  const float half = golfFoeHalfWidth(e.kind);
+  const float height = golfFoeHeight(e.kind);
+  const float below =
+      golfFloorBelow(grid, e.x - half, e.x + half - 0.01f, e.y);
+  const bool standing = e.vy >= 0 && below - e.y < 0.5f;
+  if (standing) {
+    e.y = below;
+    e.vy = 0;
+    if (e.kind == GOLF_FROG) {
+      if (e.wait > 0) {
+        --e.wait;
+      } else {
+        e.vy = GOLF_FROG_HOP;
+        e.wait = 35 + static_cast<uint8_t>(random(40));
+      }
+    } else if (random(GOLF_GORILLA_HOP_ONE_IN) == 0) {
+      e.vy = GOLF_GORILLA_HOP;
+    }
+  }
+  if (e.kind == GOLF_RED_GORILLA) {
+    const float next = e.x + e.dir * GOLF_PATROL_SPEED;
+    const float lead = next + e.dir * half;
+    bool blocked = fabsf(next - e.homeX) > GOLF_PATROL_RANGE || lead < 0 ||
+                   lead > grid.columns * static_cast<float>(GOLF_TILE);
+    for (const float up : {2.0f, height - 2.0f}) {
+      if (golfSolid(grid.at(static_cast<int16_t>(floorf(lead / GOLF_TILE)),
+                            static_cast<int16_t>(floorf((e.y - up) / GOLF_TILE))))) {
+        blocked = true;
+      }
+    }
+    // It turns round at a drop rather than walking off.
+    if (standing &&
+        golfFloorBelow(grid, next - half, next + half - 0.01f, e.y) - e.y > 2) {
+      blocked = true;
+    }
+    if (blocked) {
+      e.dir = -e.dir;
+    } else {
+      e.x = next;
+    }
+  }
+  const float was = e.y;
+  e.vy += GOLF_FOE_GRAVITY;
+  e.y += e.vy;
+  if (e.vy < 0) {  // a block over its head stops the rise
+    const int16_t row = static_cast<int16_t>(floorf((e.y - height) / GOLF_TILE));
+    if (golfSolid(grid.at(static_cast<int16_t>(floorf((e.x - half) / GOLF_TILE)), row)) ||
+        golfSolid(grid.at(static_cast<int16_t>(floorf((e.x + half - 0.01f) / GOLF_TILE)), row))) {
+      e.y = (row + 1) * static_cast<float>(GOLF_TILE) + height;
+      e.vy = 0;
+    }
+  } else {
+    const float ground =
+        golfFloorBelow(grid, e.x - half, e.x + half - 0.01f, was);
+    if (e.y >= ground) {
+      e.y = ground;
+      e.vy = 0;
+    }
+  }
+  e.air = e.vy != 0;
+  if (e.y > grid.rows * GOLF_TILE + 80) e.active = false;
+}
+
+// A gorilla or frog knocks the egg away from it, hard. True if it did.
+bool golfFoeBounce(GolfBall& b, const GolfFoe& e) {
+  const float half = golfFoeHalfWidth(e.kind);
+  const float rx = e.x - half, ry = e.y - golfFoeHeight(e.kind);
+  const float dx = b.x - constrain(b.x, rx, rx + 2 * half);
+  const float dy = b.y - constrain(b.y, ry, e.y);
+  const float d2 = dx * dx + dy * dy;
+  if (d2 >= GOLF_R * GOLF_R) return false;
+  const float d = sqrtf(d2);
+  const float nx = d > 0.001f ? dx / d : (b.x >= e.x ? 1.0f : -1.0f);
+  const float ny = d > 0.001f ? dy / d : 0.0f;
+  b.x += nx * (GOLF_R - d);
+  b.y += ny * (GOLF_R - d);
+  float speed = sqrtf(b.vx * b.vx + b.vy * b.vy) * 0.9f;
+  speed = min(max(speed, GOLF_FOE_BOUNCE), GOLF_MAX_SPEED);
+  b.vx = nx * speed;
+  b.vy = ny * speed;
+  if (e.kind == GOLF_RED_GORILLA) b.vx += e.dir * GOLF_PATROL_SPEED;
+  b.thrust = 0;
+  b.bounced = true;
+  return true;
+}
+
+// True if the egg is running into this brick fast enough to break it.
+bool golfRams(const GolfBall& b, float rx, float ry, float rw, float rh) {
   const float dx = b.x - constrain(b.x, rx, rx + rw);
   const float dy = b.y - constrain(b.y, ry, ry + rh);
   const float d2 = dx * dx + dy * dy;
@@ -634,15 +839,21 @@ bool golfHit(GolfBall& b, float rx, float ry, float rw, float rh) {
   const float d = sqrtf(d2);
   const float nx = d > 0.001f ? dx / d : 0.0f;
   const float ny = d > 0.001f ? dy / d : -1.0f;
-  b.x += nx * (GOLF_R - d);
-  b.y += ny * (GOLF_R - d);
+  return -(b.vx * nx + b.vy * ny) > GOLF_BRICK_SPEED;
+}
+
+// Push the egg out of one solid rectangle, bouncing it. True if it is now
+// being held up by it. Soft ones (sand) take the bounce out of a fall.
+bool golfBounceOff(GolfBall& b, float nx, float ny, float push, bool soft) {
+  b.x += nx * push;
+  b.y += ny * push;
   if (ny < -0.7f && b.vy >= 0) b.thrust = 0;
   const float vn = b.vx * nx + b.vy * ny;
   if (vn >= 0) return ny < -0.7f;
   const float tx = b.vx - vn * nx, ty = b.vy - vn * ny;
   if (-vn > 1.2f) {  // a bounce
     // The ground deadens a fall much more than a wall turns the egg back.
-    const float spring = ny < -0.7f ? 0.28f : 0.45f;
+    const float spring = ny < -0.7f ? (soft ? 0.0f : 0.28f) : 0.45f;
     b.vx = tx * 0.92f - spring * vn * nx;
     b.vy = ty * 0.92f - spring * vn * ny;
   } else {  // rolling: golfFrame slows it, once a frame
@@ -652,13 +863,154 @@ bool golfHit(GolfBall& b, float rx, float ry, float rw, float rh) {
   return ny < -0.7f;
 }
 
+bool golfHit(GolfBall& b, float rx, float ry, float rw, float rh,
+             bool soft = false) {
+  const float dx = b.x - constrain(b.x, rx, rx + rw);
+  const float dy = b.y - constrain(b.y, ry, ry + rh);
+  const float d2 = dx * dx + dy * dy;
+  if (d2 >= GOLF_R * GOLF_R) return false;
+  const float d = sqrtf(d2);
+  const float nx = d > 0.001f ? dx / d : 0.0f;
+  const float ny = d > 0.001f ? dy / d : -1.0f;
+  return golfBounceOff(b, nx, ny, GOLF_R - d, soft);
+}
+
+// Ramps are the part of a tile below a sloping line. Written for a slope that
+// rises to the right, the surface of tile-space is y = y0 - m * x (y down);
+// the mirror ones fall to the right. '/' and '\\' are 45 degrees, a, b, c and d
+// are gentle (two tiles side by side make a rise of one) and j, k, m and n are
+// steep (two tiles stacked make a rise of two).
+struct GolfSlope {
+  float y0, m;
+  bool mirror;
+};
+
+bool golfSlope(char t, GolfSlope& s) {
+  switch (t) {
+    case '/': s = {16, 1, false}; return true;
+    case '\\': s = {16, 1, true}; return true;
+    case 'a': s = {16, 0.5f, false}; return true;
+    case 'b': s = {8, 0.5f, false}; return true;
+    case 'c': s = {8, 0.5f, true}; return true;
+    case 'd': s = {16, 0.5f, true}; return true;
+    case 'j': s = {16, 2, false}; return true;
+    case 'k': s = {32, 2, false}; return true;
+    case 'm': s = {16, 2, true}; return true;
+    case 'n': s = {32, 2, true}; return true;
+    default: return false;
+  }
+}
+
+// Push the egg out of a ramp tile whose top left is (tx, ty), and let it slide
+// down. True if the ramp is holding it up (even a steep one does, if it can).
+bool golfHitRamp(GolfBall& b, float tx, float ty, const GolfSlope& s) {
+  const float len = sqrtf(1 + s.m * s.m);
+  const float faceX = (s.mirror ? s.m : -s.m) / len, faceY = -1 / len;
+  const auto side = [&](float x, float y) {  // 0 or more: under the surface
+    return y - (s.y0 - s.m * (s.mirror ? 16 - x : x));
+  };
+  // The tile's square cut by the slope: up to five corners.
+  float vx[8], vy[8];
+  uint8_t n = 0;
+  const float cx[4] = {0, 16, 16, 0}, cy[4] = {0, 0, 16, 16};
+  for (uint8_t i = 0; i < 4; ++i) {
+    const uint8_t j = (i + 1) % 4;
+    const float fi = side(cx[i], cy[i]), fj = side(cx[j], cy[j]);
+    if (fi >= 0) {
+      vx[n] = tx + cx[i];
+      vy[n++] = ty + cy[i];
+    }
+    if ((fi >= 0) != (fj >= 0)) {
+      const float at = fi / (fi - fj);
+      vx[n] = tx + cx[i] + at * (cx[j] - cx[i]);
+      vy[n++] = ty + cy[i] + at * (cy[j] - cy[i]);
+    }
+  }
+  if (n < 3) return false;
+  float area = 0;
+  for (uint8_t i = 0; i < n; ++i) {
+    const uint8_t j = (i + 1) % n;
+    area += vx[i] * vy[j] - vx[j] * vy[i];
+  }
+  if (fabsf(area) < 0.01f) return false;
+  bool inside = true;
+  float nearest2 = 1e9f, nearX = 0, nearY = 0;
+  for (uint8_t i = 0; i < n; ++i) {
+    const uint8_t j = (i + 1) % n;
+    const float ex = vx[j] - vx[i], ey = vy[j] - vy[i];
+    const float px = b.x - vx[i], py = b.y - vy[i];
+    if ((ex * py - ey * px) * area < 0) inside = false;
+    const float edge2 = ex * ex + ey * ey;
+    if (edge2 < 0.0001f) continue;
+    const float along = constrain((px * ex + py * ey) / edge2, 0.0f, 1.0f);
+    const float dx = px - along * ex, dy = py - along * ey;
+    if (dx * dx + dy * dy < nearest2) {
+      nearest2 = dx * dx + dy * dy;
+      nearX = dx;
+      nearY = dy;
+    }
+  }
+  float nx = faceX, ny = faceY, push;
+  if (inside) {  // its middle is under the surface: out along the face
+    const float depth = (b.x - (tx + (s.mirror ? 16 : 0))) * faceX +
+                        (b.y - (ty + s.y0)) * faceY;
+    push = GOLF_R - depth;
+  } else {
+    if (nearest2 >= GOLF_R * GOLF_R) return false;
+    const float d = sqrtf(nearest2);
+    if (d > 0.001f) {
+      nx = nearX / d;
+      ny = nearY / d;
+    }
+    push = GOLF_R - d;
+  }
+  golfBounceOff(b, nx, ny, push, false);
+  return ny < -0.4f;
+}
+
+// Direction blocks (R L U V, and the same in lower case where they are grassy)
+// stop the egg on one face only, the one the arrow points away from: R on its
+// right (so the egg cannot go left through it), L on its left, U on top (stand
+// on it) and V underneath. Every other way the egg passes through.
+bool golfArrowFace(char t, float& fx, float& fy) {
+  switch (t) {
+    case 'R': case 'r': fx = 1; fy = 0; return true;
+    case 'L': case 'l': fx = -1; fy = 0; return true;
+    case 'U': case 'u': fx = 0; fy = -1; return true;
+    case 'V': case 'v': fx = 0; fy = 1; return true;
+    default: return false;
+  }
+}
+
+bool golfHitOneWay(GolfBall& b, float rx, float ry, float fx, float fy) {
+  const float dx = b.x - constrain(b.x, rx, rx + GOLF_TILE);
+  const float dy = b.y - constrain(b.y, ry, ry + GOLF_TILE);
+  const float d2 = dx * dx + dy * dy;
+  if (d2 >= GOLF_R * GOLF_R) return false;
+  const float d = sqrtf(d2);
+  const float nx = d > 0.001f ? dx / d : fx;
+  const float ny = d > 0.001f ? dy / d : fy;
+  if (nx * fx + ny * fy < 0.7f) return false;     // not against that face
+  if (b.vx * fx + b.vy * fy > 0.5f) return false;  // going the free way
+  return golfBounceOff(b, nx, ny, GOLF_R - d, false);
+}
+
 // One frame of flight; true if something is under the egg.
-bool golfFrame(GolfBall& b, const GolfLevel& level, const GolfHole& hole) {
-  const float width = level.columns * GOLF_TILE;
+bool golfFrame(GolfBall& b, GolfGrid& grid, const GolfHole* holes,
+               const GolfFoe* foes) {
+  const float width = grid.columns * GOLF_TILE;
   bool grounded = false;
+  bool sandy = false;
+  bool ramped = false;
+  bool darky = false;
+  GolfSlope slope;
+  float faceX = 0, faceY = 0;
+  b.broke = 0;
+  b.bounced = false;
+  b.drowned = false;
   if (b.thrust > 0) {
     --b.thrust;
-    b.vy -= GOLF_THRUST_UP;
+    if (!b.flat) b.vy -= GOLF_THRUST_UP * (b.weak ? 0.5f : 1.0f);
     b.vx += b.side * GOLF_THRUST_ACROSS;
   }
   b.vx = constrain(b.vx * GOLF_DRAG, -GOLF_MAX_SPEED, GOLF_MAX_SPEED);
@@ -676,22 +1028,386 @@ bool golfFrame(GolfBall& b, const GolfLevel& level, const GolfHole& hole) {
     }
     const int16_t col = static_cast<int16_t>(b.x) / GOLF_TILE;
     const int16_t row = static_cast<int16_t>(floorf(b.y / GOLF_TILE));
+    if (grid.at(col, row) == '~') b.drowned = true;  // water, not solid
     for (int16_t r = row - 1; r <= row + 1; ++r) {
       for (int16_t c = col - 1; c <= col + 1; ++c) {
-        const char tile = golfAt(level, c, r);
-        if (tile == 'X' || tile == 'H' || tile == 'B' || tile == 'C') {
-          grounded |=
-              golfHit(b, c * GOLF_TILE, r * GOLF_TILE, GOLF_TILE, GOLF_TILE);
+        const char tile = grid.at(c, r);
+        const float tx = c * GOLF_TILE, ty = r * GOLF_TILE;
+        if (tile == 'B' && golfRams(b, tx, ty, GOLF_TILE, GOLF_TILE)) {
+          // Run into hard enough, a brick breaks and slows the egg.
+          grid.clear(c, r);
+          b.vx *= GOLF_BRICK_SLOW;
+          b.vy *= GOLF_BRICK_SLOW;
+          ++b.broke;
+        } else if (golfArrowFace(tile, faceX, faceY)) {
+          grounded |= golfHitOneWay(b, tx, ty, faceX, faceY);
+        } else if (golfSlope(tile, slope)) {
+          const bool held = golfHitRamp(b, tx, ty, slope);
+          grounded |= held;
+          ramped |= held;
+        } else if (golfSolid(tile)) {
+          const bool soft = tile == 'Y' || tile == 'D';
+          const bool held = golfHit(b, tx, ty, GOLF_TILE, GOLF_TILE, soft);
+          grounded |= held;
+          if (tile == 'Y' && held) sandy = true;
+          if (tile == 'D' && held) darky = true;
         }
       }
     }
     // The cup: a lip each side and a floor.
-    grounded |= golfHit(b, hole.x, hole.y, 4, 16);
-    grounded |= golfHit(b, hole.x + 28, hole.y, 4, 16);
-    grounded |= golfHit(b, hole.x, hole.y + 14, 32, 2);
+    for (uint8_t i = 0; i < 2; ++i) {
+      if (!holes[i].active) continue;
+      const GolfHole& hole = holes[i];
+      grounded |= golfHit(b, hole.x, hole.y, 4, 16);
+      grounded |= golfHit(b, hole.x + 28, hole.y, 4, 16);
+      grounded |= golfHit(b, hole.x, hole.y + 14, 32, 2);
+    }
+    for (uint8_t i = 0; i < GOLF_MAX_FOES; ++i) {
+      if (foes[i].active) golfFoeBounce(b, foes[i]);
+    }
   }
-  if (grounded) b.vx *= GOLF_ROLL_DRAG;
+  b.sand = sandy;
+  b.dark = darky;
+  b.ramp = ramped;
+  if (grounded) b.vx *= sandy ? GOLF_SAND_DRAG : GOLF_ROLL_DRAG;
   return grounded;
+}
+
+// ---- Flashy Golf terrain ---------------------------------------------------
+// Grass, sand, cloud, dirt and wood join up and shade as in Flashy Birds (see
+// drawGround() in super_flashy_birds.cpp); tools/golf_editor.py draws the same.
+constexpr uint8_t GOLF_JOIN_UP = 1;
+constexpr uint8_t GOLF_JOIN_DOWN = 2;
+constexpr uint8_t GOLF_JOIN_LEFT = 4;
+constexpr uint8_t GOLF_JOIN_RIGHT = 8;
+constexpr uint8_t GOLF_PORTAL_RGB[9][3] = {
+    {60, 160, 255}, {255, 150, 40}, {70, 210, 90},  {230, 70, 200}, {250, 230, 60},
+    {60, 220, 220}, {240, 70, 70},  {150, 100, 240}, {240, 240, 240}};
+
+// What a cell is to the tiles around it: X grass, Y sand, C cloud, H dirt,
+// W white background, B brick, = wood, ~ water, a ramp's own letter, or 0 for
+// open sky. D is dark green grass. Direction blocks are R L U V,
+// or r l u v where they are grassy. A hole looks like
+// dark grass or sand if it touches some (beside it or under it), and like
+// grass if not.
+char golfLook(const GolfGrid& g, int16_t col, int16_t row) {
+  const char t = g.base(col, row);
+  if (t == 'F' || t == 'Q') {
+    const int16_t left = g.at(col - 1, row) == t ? col - 1 : col;
+    const char around[4] = {g.at(left - 1, row), g.at(left + 2, row),
+                            g.at(left, row + 1), g.at(left + 1, row + 1)};
+    for (const char c : around) {
+      if (c == 'D') return 'D';  // dark grass wins over sand
+    }
+    for (const char c : around) {
+      if (c == 'Y') return 'Y';
+    }
+    return 'X';
+  }
+  GolfSlope slope;
+  float fx, fy;
+  return t == 'X' || t == 'Y' || t == 'D' || t == 'C' || t == 'H' ||
+                 t == 'W' || t == 'B' || t == '=' || t == '~' ||
+                 golfSlope(t, slope) || golfArrowFace(t, fx, fy)
+             ? t
+             : 0;
+}
+
+bool golfGrassy(char look) { return look == 'X' || look == 'Y' || look == 'D'; }
+
+bool golfSky(const GolfGrid& g, int16_t col, int16_t row) {
+  if (col < 0 || col >= g.columns || row < 0 || row >= g.rows) return false;
+  return golfLook(g, col, row) == 0;
+}
+
+// The sides of a ramp tile that its fill reaches along their whole length
+// (GOLF_JOIN_LEFT, RIGHT and DOWN; its top never is): grass beside it there
+// joins up with it.
+uint8_t golfRampEdges(char t) {
+  GolfSlope s;
+  if (!golfSlope(t, s)) return 0;
+  const float atLeft = s.mirror ? s.y0 - 16 * s.m : s.y0;
+  const float atRight = s.mirror ? s.y0 : s.y0 - 16 * s.m;
+  uint8_t edges = 0;
+  if (atLeft <= 0) edges |= GOLF_JOIN_LEFT;
+  if (atRight <= 0) edges |= GOLF_JOIN_RIGHT;
+  if (max(atLeft, atRight) <= 16) edges |= GOLF_JOIN_DOWN;
+  return edges;
+}
+
+// Whether the pixel (px, py) of a ramp tile is filled, not sky above its slope.
+bool golfRampFilled(char t, int16_t px, int16_t py) {
+  GolfSlope s;
+  if (!golfSlope(t, s)) return false;
+  const float across = (s.mirror ? 15 - px : px) + 0.5f;
+  return py + 0.5f - (s.y0 - s.m * across) >= 0;
+}
+
+// A grass or cloud tile redrawn where it meets another of its kind.
+void golfJoin(const uint16_t* art, uint8_t joins, uint16_t* out) {
+  const uint16_t base = pgm_read_word(&art[7 * 16 + 2]);
+  const uint16_t stripe = pgm_read_word(&art[7 * 16 + 8]);
+  for (int y = 0; y < 16; ++y) {
+    for (int x = 0; x < 16; ++x) {
+      uint16_t color = pgm_read_word(&art[y * 16 + x]);
+      if (((joins & GOLF_JOIN_UP) && y <= 4) ||
+          ((joins & GOLF_JOIN_DOWN) && y >= 11)) {
+        color = (x + y + 3) % 16 < 5 ? stripe : base;
+      } else if (y >= 11 && y <= 14 &&
+                 (((joins & GOLF_JOIN_LEFT) && x < 2) ||
+                  ((joins & GOLF_JOIN_RIGHT) && x >= 14))) {
+        color = pgm_read_word(&art[y * 16 + (x + 8) % 16]);
+      }
+      out[y * 16 + x] = color;
+    }
+  }
+}
+
+// Darken a background tile along the edges and corners that meet the sky. If
+// grass shades it from above, only what is darker still is drawn.
+void golfSkyShade(TFT_eSPI& d, const GolfGrid& g, int16_t col, int16_t row,
+                  int16_t x, int16_t y, const uint16_t* art, bool underGrass) {
+  int8_t sideC[8], sideR[8];
+  uint8_t count = 0;
+  for (int8_t dr = -1; dr <= 1; ++dr) {
+    for (int8_t dc = -1; dc <= 1; ++dc) {
+      if ((dc != 0 || dr != 0) && golfSky(g, col + dc, row + dr)) {
+        sideC[count] = dc;
+        sideR[count] = dr;
+        ++count;
+      }
+    }
+  }
+  if (count == 0 || art == nullptr) return;
+  for (int16_t py = 0; py < 16; ++py) {
+    const uint8_t already = underGrass && py < 9 ? (py < 5 ? 2 : 1) : 0;
+    for (int16_t px = 0; px < 16; ++px) {
+      int16_t nearest = 16;
+      for (uint8_t i = 0; i < count; ++i) {
+        const int16_t dx = sideC[i] < 0 ? px : sideC[i] > 0 ? 15 - px : 0;
+        const int16_t dy = sideR[i] < 0 ? py : sideR[i] > 0 ? 15 - py : 0;
+        nearest = min<int16_t>(nearest, max(dx, dy));
+      }
+      const uint8_t depth = nearest < 3 ? 2 : nearest < 6 ? 1 : 0;
+      if (depth <= already) continue;
+      const uint16_t color = pgm_read_word(&art[py * 16 + px]);
+      if (color == SFB_TRANSPARENT) continue;
+      const uint16_t keep = depth == 2 ? 9 : 12;  // sixteenths of the light
+      const uint16_t r = ((color >> 11) * keep) >> 4;
+      const uint16_t gr = (((color >> 5) & 0x3F) * keep) >> 4;
+      const uint16_t b = ((color & 0x1F) * keep) >> 4;
+      d.drawPixel(x + px, y + py, (r << 11) | (gr << 5) | b);
+    }
+  }
+}
+
+// A pixel inside a wood beam: the middle color, with now and then a lighter or
+// darker one that stays put (it depends only on where it is in the map).
+uint16_t golfWoodInside(uint16_t middle, uint32_t x, uint32_t y) {
+  uint32_t h = x * 374761393u + y * 668265263u;
+  h = (h ^ (h >> 13)) * 1274126177u;
+  const uint32_t roll = (h ^ (h >> 16)) % 14;
+  if (roll > 1) return middle;
+  const int sixteenths = roll == 0 ? 21 : 11;  // lighter, darker
+  const int r = min(31, (middle >> 11) * sixteenths / 16);
+  const int gr = min(63, ((middle >> 5) & 0x3F) * sixteenths / 16);
+  const int b = min(31, (middle & 0x1F) * sixteenths / 16);
+  return (r << 11) | (gr << 5) | b;
+}
+
+// Wood runs along the longer line of wood through it.
+bool golfWoodVertical(const GolfGrid& g, int16_t col, int16_t row) {
+  int across = 0, upright = 0;
+  for (int16_t c = col - 1; g.base(c, row) == '='; --c) ++across;
+  for (int16_t c = col + 1; g.base(c, row) == '='; ++c) ++across;
+  for (int16_t r = row - 1; g.base(col, r) == '='; --r) ++upright;
+  for (int16_t r = row + 1; g.base(col, r) == '='; ++r) ++upright;
+  return upright > across;
+}
+
+// Wood next to wood running the same way reads as one thick beam: the light
+// edge stays on the top (or left) of the whole, the dark one on the bottom (or
+// right), and what is between is speckled.
+void golfWoodArt(const GolfGrid& g, int16_t col, int16_t row, uint16_t* out) {
+  const bool vertical = golfWoodVertical(g, col, row);
+  const auto joins = [&](int16_t c, int16_t r) {
+    return g.base(c, r) == '=' && golfWoodVertical(g, c, r) == vertical;
+  };
+  const bool light = vertical ? joins(col - 1, row) : joins(col, row - 1);
+  const bool dark = vertical ? joins(col + 1, row) : joins(col, row + 1);
+  const uint16_t middle = pgm_read_word(&sfbWood[3 * 16]);  // a plain row
+  for (int y = 0; y < 16; ++y) {
+    for (int x = 0; x < 16; ++x) {
+      const int along = vertical ? y : x;
+      const int across = vertical ? x : y;
+      out[y * 16 + x] = (light && across < 8) || (dark && across >= 8)
+                            ? golfWoodInside(middle, col * 16 + x, row * 16 + y)
+                            : pgm_read_word(&sfbWood[across * 16 + along]);
+    }
+  }
+}
+
+// One map cell with its top left at (x, y) on the screen.
+void drawGolfTile(TFT_eSPI& d, const GolfGrid& g, int16_t col, int16_t row,
+                  int16_t x, int16_t y) {
+  const char look = golfLook(g, col, row);
+  if (look == 0) return;
+  GolfSlope slope;
+  float arrowX, arrowY;
+  uint16_t buffer[16 * 16];
+  uint16_t dark[16 * 16];
+  if (look == 'X' || look == 'Y' || look == 'D' || look == 'C') {
+    const uint16_t* art = look == 'X' || look == 'D' ? sfbGrass
+                          : look == 'Y'              ? sfbYellowGrass
+                                                     : sfbCloud;
+    if (art == nullptr) return;
+    if (look == 'D') {  // the same grass, darker
+      for (int i = 0; i < 16 * 16; ++i) {
+        const uint16_t c = pgm_read_word(&art[i]);
+        dark[i] = c == SFB_TRANSPARENT
+                      ? c
+                      : ((((c >> 11) * 7) >> 4) << 11) |
+                            (((((c >> 5) & 0x3F) * 7) >> 4) << 5) |
+                            (((c & 0x1F) * 7) >> 4);
+      }
+      art = dark;
+    }
+    const uint8_t joins =
+        (golfLook(g, col, row - 1) == look ? GOLF_JOIN_UP : 0) |
+        (golfLook(g, col, row + 1) == look ? GOLF_JOIN_DOWN : 0) |
+        (golfLook(g, col - 1, row) == look ? GOLF_JOIN_LEFT : 0) |
+        (golfLook(g, col + 1, row) == look ? GOLF_JOIN_RIGHT : 0);
+    // Grass also joins a ramp that fills the side it touches.
+    uint8_t viaRamp = 0;
+    if (look == 'X') {
+      if (golfRampEdges(g.at(col - 1, row)) & GOLF_JOIN_RIGHT) {
+        viaRamp |= GOLF_JOIN_LEFT;
+      }
+      if (golfRampEdges(g.at(col + 1, row)) & GOLF_JOIN_LEFT) {
+        viaRamp |= GOLF_JOIN_RIGHT;
+      }
+      if (golfRampEdges(g.at(col, row - 1)) & GOLF_JOIN_DOWN) {
+        viaRamp |= GOLF_JOIN_UP;
+      }
+    }
+    const uint8_t joined = joins | viaRamp;
+    if (joined != 0) golfJoin(art, joined, buffer);
+    drawArt(d, x, y, 16, 16, joined != 0 ? buffer : art);
+    if (look == 'C') return;  // the cloud picture has its own edges
+    // A black outline on the sides and bottom that touch no other grass, and
+    // on the top where something covers it.
+    const char above = golfLook(g, col, row - 1);
+    float fx, fy;
+    if (above == 'H' || above == '=' || above == 'B' ||
+        golfArrowFace(above, fx, fy)) {
+      d.drawFastHLine(x, y, 16, TFT_BLACK);
+    }
+    if (!golfGrassy(golfLook(g, col, row + 1))) {
+      d.drawFastHLine(x, y + 15, 16, TFT_BLACK);
+    }
+    if (!golfGrassy(golfLook(g, col - 1, row)) && !(viaRamp & GOLF_JOIN_LEFT)) {
+      d.drawFastVLine(x, y, 16, TFT_BLACK);
+    }
+    if (!golfGrassy(golfLook(g, col + 1, row)) &&
+        !(viaRamp & GOLF_JOIN_RIGHT)) {
+      d.drawFastVLine(x + 15, y, 16, TFT_BLACK);
+    }
+  } else if (look == 'H' || look == 'W') {
+    const uint16_t* art = look == 'H' ? sfbDirt : sfbCloudBackground;
+    drawArt(d, x, y, 16, 16, art);
+    // Grass shades the dirt right under it.
+    const bool under = look == 'H' && golfGrassy(golfLook(g, col, row - 1));
+    if (under) drawArt(d, x, y, 16, 16, sfbDirtShadow);
+    golfSkyShade(d, g, col, row, x, y, art, under);
+  } else if (look == 'B') {
+    drawArt(d, x, y, 16, 16, sfbBox);
+  } else if (golfArrowFace(look, arrowX, arrowY)) {
+    // Grassy ones (lower case) touch grass, or another grassy one.
+    const bool grassy = look >= 'a';
+    const uint16_t* const plain[] = {sfbArrowRight, sfbArrowLeft, sfbArrowUp,
+                                     sfbArrowDown};
+    const uint16_t* const green[] = {sfbGrassyArrowRight, sfbGrassyArrowLeft,
+                                     sfbGrassyArrowUp, sfbGrassyArrowDown};
+    const uint8_t way = arrowX > 0 ? 0 : arrowX < 0 ? 1 : arrowY < 0 ? 2 : 3;
+    drawArt(d, x, y, 16, 16, (grassy ? green : plain)[way]);
+  } else if (golfSlope(look, slope)) {
+    // A ramp is grass below its slope, with a black edge along it.
+    if (sfbGrass == nullptr) return;
+    // Where its fill reaches the whole side that touches a grass block, the
+    // two join up.
+    const uint8_t full = golfRampEdges(look);
+    uint8_t rampJoins = 0;
+    if ((full & GOLF_JOIN_LEFT) && golfLook(g, col - 1, row) == 'X') {
+      rampJoins |= GOLF_JOIN_LEFT;
+    }
+    if ((full & GOLF_JOIN_RIGHT) && golfLook(g, col + 1, row) == 'X') {
+      rampJoins |= GOLF_JOIN_RIGHT;
+    }
+    if ((full & GOLF_JOIN_DOWN) && golfLook(g, col, row + 1) == 'X') {
+      rampJoins |= GOLF_JOIN_DOWN;
+    }
+    const uint16_t* grass = sfbGrass;
+    if (rampJoins != 0) {
+      golfJoin(sfbGrass, rampJoins, buffer);
+      grass = buffer;
+    }
+    // Stacked pieces carry on into each other: the grass's lip and bottom edge
+    // are left out where the fill goes on above or below, as with a join.
+    const char over = golfLook(g, col, row - 1), under = golfLook(g, col, row + 1);
+    const uint16_t bodyBase = pgm_read_word(&sfbGrass[7 * 16 + 2]);
+    const uint16_t bodyStripe = pgm_read_word(&sfbGrass[7 * 16 + 8]);
+    for (int16_t py = 0; py < 16; ++py) {
+      for (int16_t px = 0; px < 16; ++px) {
+        const float across = (slope.mirror ? 15 - px : px) + 0.5f;
+        const float depth = py + 0.5f - (slope.y0 - slope.m * across);
+        if (depth < 0) continue;
+        const bool above = py > 0 ? golfRampFilled(look, px, py - 1)
+                                  : golfRampFilled(over, px, 15);
+        const bool below = py < 15 ? golfRampFilled(look, px, py + 1)
+                           : under == 'X' || golfRampFilled(under, px, 0);
+        uint16_t color;
+        if (depth < max(1.0f, slope.m)) {
+          color = TFT_BLACK;
+        } else if ((above && py <= 4) || (below && py >= 11)) {
+          color = (px + py + 3) % 16 < 5 ? bodyStripe : bodyBase;
+        } else {
+          color = pgm_read_word(&grass[py * 16 + px]);
+        }
+        if (color != SFB_TRANSPARENT) d.drawPixel(x + px, y + py, color);
+      }
+    }
+  } else if (look == '~') {
+    // Water: its top tile has a rippling light edge.
+    d.fillRect(x, y, 16, 16, d.color565(40, 110, 220));
+    if (golfLook(g, col, row - 1) != '~') {
+      const uint16_t light = d.color565(150, 210, 255);
+      d.fillRect(x, y, 16, 2, light);
+      const uint32_t phase = millis() / 180;
+      for (int16_t px = 0; px < 16; ++px) {
+        if (((px / 2 + phase) & 3) == 0) d.drawPixel(x + px, y + 2, light);
+      }
+    }
+  } else if (sfbWood != nullptr) {
+    golfWoodArt(g, col, row, buffer);
+    drawArt(d, x, y, 16, 16, buffer);
+  }
+}
+
+// A portal, an arch in its own color with a speck circling the opening.
+void drawGolfPortal(TFT_eSPI& d, int16_t cx, int16_t cy, const GolfPortal& p) {
+  const uint8_t* rgb = GOLF_PORTAL_RGB[(p.id + 8) % 9];
+  const uint16_t color = d.color565(rgb[0], rgb[1], rgb[2]);
+  // An oval ring, upright when the open air is beside it and lying down when
+  // it is above or below; its dark opening is shifted toward the air.
+  const bool lying = abs(p.ay) > abs(p.ax);
+  const int16_t rx = lying ? 8 : 6, ry = lying ? 6 : 8;
+  d.fillEllipse(cx, cy, rx, ry, color);
+  const int16_t ox = p.ax * 2, oy = p.ay * 2;
+  d.fillEllipse(cx + ox, cy + oy, rx - 3, ry - 3, TFT_BLACK);
+  const float angle = millis() / 160.0f + p.id;
+  const float sx = lying ? 4.0f : 2.0f, sy = lying ? 2.0f : 4.0f;
+  d.fillRect(cx + ox + lroundf(cosf(angle) * sx) - 1,
+             cy + oy + lroundf(sinf(angle) * sy) - 1, 2, 2, TFT_WHITE);
 }
 
 // The golf egg turned by `angle` about its middle, at (cx, cy).
@@ -753,9 +1469,10 @@ void drawGolfSelect(TFT_eSPI& d, uint8_t chosen, const uint16_t* best) {
     drawArt(d, x, H - 16, 16, 16, sfbDirt);
   }
   text(d, "FLASHY GOLF", W / 2, 22, TFT_BLACK, 3);
-  for (uint8_t i = 0; i < GOLF_COUNT; ++i) {
+  const uint8_t first = chosen / 3 * 3;  // three levels to a page
+  for (uint8_t i = first; i < GOLF_COUNT && i < first + 3; ++i) {
     const GolfLevel& level = GOLF_LEVELS[i];
-    const int16_t x = 10 + i * 104, y = 48, mid = x + 46;
+    const int16_t x = 10 + (i - first) * 104, y = 48, mid = x + 46;
     d.fillRoundRect(x, y, 92, 132, 8, TFT_BLACK);
     d.drawRoundRect(x, y, 92, 132, 8, i == chosen ? TFT_YELLOW : TFT_WHITE);
     if (i == chosen) d.drawRoundRect(x + 2, y + 2, 88, 128, 6, TFT_YELLOW);
@@ -779,6 +1496,12 @@ void drawGolfSelect(TFT_eSPI& d, uint8_t chosen, const uint16_t* best) {
     text(d, line, mid, y + 112, TFT_WHITE);
   }
   text(d, "1/4 choose   3 play   hold 3 exit", W / 2, 194, TFT_BLACK);
+  if (GOLF_COUNT > 3) {
+    char page[24];
+    snprintf(page, sizeof(page), "Page %u of %u", first / 3 + 1,
+             (GOLF_COUNT + 2) / 3);
+    text(d, page, W / 2, 184, TFT_BLACK);
+  }
 }
 
 // ---- Pong -------------------------------------------------------------------
@@ -1848,9 +2571,16 @@ void runFlashyGolf(TFT_eSPI& display) {
   uint32_t shown = 0;  // what the level screen last showed
 
   GolfBall ball = {};
-  GolfHole hole = {};
+  GolfHole holes[2] = {};  // the hole, and the secret one with the black flag
+  GolfPortal portals[GOLF_MAX_PORTALS] = {};
+  uint8_t portalCount = 0;
+  bool secretExit = false;  // it went into the secret hole
+  // The map is copied, as bricks break; the gorillas and frogs are lifted out.
+  std::unique_ptr<char[]> cells(new char[GOLF_MAX_CELLS]);
+  GolfGrid grid = {cells.get(), 0, 0};
+  GolfFoe foes[GOLF_MAX_FOES] = {};
   float camera = 0;
-  float lift = 0;  // how far the view is raised: 0 or below
+  float lift = 0;  // the world y at the top of the screen: below 0 above the map
   float tilt = 0;  // radians, clockwise
   uint16_t flaps = 0;
   uint8_t wing = 0;  // frames left of the wing's downstroke
@@ -1860,20 +2590,132 @@ void runFlashyGolf(TFT_eSPI& display) {
 
   const auto start = [&]() {
     const GolfLevel& level = GOLF_LEVELS[chosen];
-    bool found = false;
-    for (int16_t row = 0; row < GOLF_ROWS; ++row) {
+    grid.columns = level.columns;
+    grid.rows = level.height;
+    holes[0].active = holes[1].active = false;
+    portalCount = 0;
+    secretExit = false;
+    for (GolfFoe& foe : foes) foe.active = false;
+    uint8_t foeCount = 0;
+    for (int16_t row = 0; row < level.height; ++row) {
       for (int16_t col = 0; col < level.columns; ++col) {
-        if (level.rows[row][col] == 'S') {
+        const char tile = level.rows[row][col];
+        const bool foe = tile == 'G' || tile == 'g' || tile == 'f';
+        const bool portal = tile >= '1' && tile <= '9';
+        grid.cells[row * level.columns + col] =
+            tile == 'S' || foe || portal ? '.' : tile;
+        if (tile == 'S') {
           ball = {col * 16 + 8.0f, (row + 1) * 16 - GOLF_R, 0, 0, 0, 1};
-        } else if (level.rows[row][col] == 'F' && !found) {
-          hole = {static_cast<int16_t>(col * 16),
-                  static_cast<int16_t>(row * 16)};
-          found = true;
+        } else if ((tile == 'F' || tile == 'Q') &&
+                   (col == 0 || level.rows[row][col - 1] != tile)) {
+          // the left tile of the pair
+          holes[tile == 'Q'] = {static_cast<int16_t>(col * 16),
+                                static_cast<int16_t>(row * 16), true,
+                                tile == 'Q'};
+        } else if (portal && portalCount < GOLF_MAX_PORTALS) {
+          portals[portalCount++] = {static_cast<int16_t>(col * 16 + 8),
+                                    static_cast<int16_t>(row * 16 + 8),
+                                    static_cast<uint8_t>(tile - '0')};
+        } else if (foe && foeCount < GOLF_MAX_FOES) {
+          GolfFoe& e = foes[foeCount++];
+          e = {};
+          e.active = true;
+          e.kind = tile == 'G' ? GOLF_GORILLA
+                   : tile == 'g' ? GOLF_RED_GORILLA
+                                 : GOLF_FROG;
+          e.x = e.homeX = col * 16 + 8.0f;
+          e.y = (row + 1) * 16.0f;
+          e.dir = random(2) == 0 ? -1 : 1;
+          e.wait = static_cast<uint8_t>(random(40));
         }
       }
     }
+    // A portal sits in front of the blocks around it: the kind (grass, dirt,
+    // white background, wood or cloud) that more of its four neighbours are than
+    // open air, or that is on two opposite sides. It is drawn, not solid.
+    for (int16_t row = 0; row < level.height; ++row) {
+      for (int16_t col = 0; col < level.columns; ++col) {
+        const char tile = level.rows[row][col];
+        if (tile < '1' || tile > '9') continue;
+        const int nearC[4] = {col - 1, col + 1, col, col};
+        const int nearR[4] = {row, row, row - 1, row + 1};
+        char kind[4];
+        for (uint8_t i = 0; i < 4; ++i) {
+          const bool in = nearC[i] >= 0 && nearC[i] < level.columns &&
+                          nearR[i] >= 0 && nearR[i] < level.height;
+          const char c = in ? level.rows[nearR[i]][nearC[i]] : 'B';
+          // 0 is open air; anything else that is not a backing is neutral
+          kind[i] = strchr("XYDHW=C", c) != nullptr ? c
+                    : (c == '.' || c == 'S' || c == 'G' || c == 'g' ||
+                       c == 'f' || (c >= '1' && c <= '9'))
+                        ? 0
+                        : 1;
+        }
+        const int air = (kind[0] == 0) + (kind[1] == 0) + (kind[2] == 0) +
+                        (kind[3] == 0);
+        for (uint8_t i = 0; i < portalCount; ++i) {  // it faces the open air
+          if (portals[i].x != col * 16 + 8 || portals[i].y != row * 16 + 8) {
+            continue;
+          }
+          // With no open air it points at the background tile instead.
+          const char face = air > 0 ? 0 : 'W';
+          portals[i].ax = (kind[1] == face) - (kind[0] == face);
+          portals[i].ay = (kind[3] == face) - (kind[2] == face);
+        }
+        char best = 0;
+        int most = 0;
+        for (const char want : "WHX=YDC") {  // the first of equals wins
+          if (want == 0) continue;
+          int count = 0;
+          for (uint8_t i = 0; i < 4; ++i) count += kind[i] == want;
+          const bool opposite = (kind[0] == want && kind[1] == want) ||
+                                (kind[2] == want && kind[3] == want);
+          if (count > most && (count > air || opposite)) {
+            best = want;
+            most = count;
+          }
+        }
+        if (best != 0) {
+          grid.cells[row * level.columns + col] =
+              static_cast<char>(best | 0x80);
+        }
+      }
+    }
+    // A direction block touching grass, or another grassy one, is drawn grassy:
+    // lower case in the copy.
+    for (bool changed = true; changed;) {
+      changed = false;
+      for (int16_t row = 0; row < level.height; ++row) {
+        for (int16_t col = 0; col < level.columns; ++col) {
+          const char tile = grid.at(col, row);
+          if (tile != 'R' && tile != 'L' && tile != 'U' && tile != 'V') {
+            continue;
+          }
+          const int nearC[4] = {col - 1, col + 1, col, col};
+          const int nearR[4] = {row, row, row - 1, row + 1};
+          for (uint8_t i = 0; i < 4; ++i) {
+            const char other = grid.at(nearC[i], nearR[i]);
+            if (golfGrassy(golfLook(grid, nearC[i], nearR[i])) ||
+                other == 'r' || other == 'l' || other == 'u' || other == 'v') {
+              grid.cells[row * level.columns + col] = tile + ('a' - 'A');
+              changed = true;
+              break;
+            }
+          }
+        }
+      }
+    }
+    // They start on the ground below where they were drawn.
+    for (GolfFoe& e : foes) {
+      if (!e.active) continue;
+      const float half = golfFoeHalfWidth(e.kind);
+      const float ground =
+          golfFloorBelow(grid, e.x - half, e.x + half - 0.01f, e.y);
+      if (ground < GOLF_NO_FLOOR) e.y = ground;
+    }
     camera = constrain(ball.x - W / 2, 0.0f, level.columns * 16.0f - W);
-    lift = 0;
+    // The view follows the egg up and down; a hole of a screenful sits still.
+    lift = min(level.height * 16.0f - H, ball.y - 80);
     flaps = 0;
     wing = 0;
     tilt = 0;
@@ -1911,8 +2753,12 @@ void runFlashyGolf(TFT_eSPI& display) {
         if (in.pressed == Button::Button1 || in.pressed == Button::Button2) {
           start();
         } else if (in.pressed == Button::Button4) {
-          if (chosen + 1 < GOLF_COUNT) {
-            ++chosen;
+          // The secret hole leads to a level of its own, if it has one.
+          const uint8_t after = secretExit && level.secret >= 1
+                                    ? level.secret - 1
+                                    : chosen + 1;
+          if (after < GOLF_COUNT) {
+            chosen = after;
             start();
           } else {
             selecting = true;
@@ -1933,10 +2779,21 @@ void runFlashyGolf(TFT_eSPI& display) {
       audioPlayTone(740, 20);
     }
 
-    const bool grounded = golfFrame(ball, level, hole);
+    for (GolfFoe& e : foes) golfFoeStep(e, grid);
+    const bool grounded = golfFrame(ball, grid, holes, foes);
+    ball.warped = false;
+    golfPortals(ball, portals, portalCount);
+    if (ball.warped) {
+      audioPlayTone(980, 40);
+    } else if (ball.broke > 0) {
+      audioPlayTone(520, 25);
+    } else if (ball.bounced) {
+      audioPlayTone(330, 30);
+    }
     if (wing > 0) --wing;
+    // On a ramp it is never at rest: it slides.
     const bool resting =
-        grounded && fabsf(ball.vx) < 0.15f && fabsf(ball.vy) < 0.3f;
+        grounded && !ball.ramp && fabsf(ball.vx) < 0.15f && fabsf(ball.vy) < 0.3f;
     if (resting) ball.vx = 0;
     // It leans the way it flies, rolls along the ground and settles upright.
     if (tilt > PI) tilt -= 2 * PI;
@@ -1949,7 +2806,15 @@ void runFlashyGolf(TFT_eSPI& display) {
       tilt *= 0.75f;
     }
     if (!sunk) {
-      if (ball.x > hole.x + 4 && ball.x < hole.x + 28 && ball.y > hole.y + 5) {
+      int8_t into = -1;
+      for (uint8_t i = 0; i < 2; ++i) {
+        if (holes[i].active && ball.x > holes[i].x + 4 &&
+            ball.x < holes[i].x + 28 && ball.y > holes[i].y + 5) {
+          into = i;
+        }
+      }
+      if (into >= 0) {
+        secretExit = holes[into].secret;
         sunk = true;
         sunkAt = millis();
         newBest = best[chosen] == 0 || flaps < best[chosen];
@@ -1958,7 +2823,8 @@ void runFlashyGolf(TFT_eSPI& display) {
           saveGolfBest(chosen, flaps);
         }
         audioPlayTone(flaps <= level.silver ? 1320 : 880, 200);
-      } else if (ball.y > H + 20) {  // down a pit: the hole starts over
+      } else if (ball.drowned || ball.y > level.height * 16 + 20) {
+        // in water or down a pit: the hole starts over
         start();
         audioPlayTone(200, 200);
       }
@@ -1966,7 +2832,7 @@ void runFlashyGolf(TFT_eSPI& display) {
     const float target =
         constrain(ball.x - W / 2, 0.0f, level.columns * 16.0f - W);
     camera += (target - camera) * 0.2f;
-    lift += (min(0.0f, ball.y - 80) - lift) * 0.3f;
+    lift += (min(level.height * 16.0f - H, ball.y - 80) - lift) * 0.3f;
 
     session.present([&](TFT_eSPI& d) {
       const int16_t left = lroundf(camera);
@@ -1978,25 +2844,44 @@ void runFlashyGolf(TFT_eSPI& display) {
       }
       for (int16_t col = left / 16;
            col < level.columns && col * 16 < left + W; ++col) {
-        for (int16_t row = 0; row < GOLF_ROWS; ++row) {
-          const char tile = level.rows[row][col];
-          const uint16_t* art = tile == 'X' || tile == 'F' ? sfbGrass
-                                : tile == 'H'              ? sfbDirt
-                                : tile == 'B'              ? sfbBox
-                                : tile == 'C'              ? sfbCloud
-                                                           : nullptr;
-          if (art != nullptr) {
-            drawArt(d, col * 16 - left, row * 16 - up, 16, 16, art);
-          }
+        for (int16_t row = max(0, up / 16);
+             row < level.height && row * 16 < up + H; ++row) {
+          drawGolfTile(d, grid, col, row, col * 16 - left, row * 16 - up);
         }
       }
-      // The cup, then its flag post standing in it.
-      const int16_t cup = hole.x - left;
-      const int16_t top = hole.y - up;
-      d.fillRect(cup + 4, top, 24, 14, TFT_BLACK);
-      d.fillRect(cup + 15, top - 44, 2, 58, TFT_WHITE);
-      d.fillTriangle(cup + 17, top - 44, cup + 17, top - 28, cup + 35,
-                     top - 36, TFT_RED);
+      for (uint8_t i = 0; i < portalCount; ++i) {
+        drawGolfPortal(d, portals[i].x - left, portals[i].y - up, portals[i]);
+      }
+      // The cups, then their flag posts standing in them: red for the hole,
+      // black for the secret exit.
+      for (const GolfHole& hole : holes) {
+        if (!hole.active) continue;
+        const int16_t cup = hole.x - left;
+        const int16_t top = hole.y - up;
+        d.fillRect(cup + 4, top, 24, 14, TFT_BLACK);
+        d.fillRect(cup + 15, top - 44, 2, 58, TFT_WHITE);
+        d.fillTriangle(cup + 17, top - 44, cup + 17, top - 28, cup + 35,
+                       top - 36, hole.secret ? TFT_BLACK : TFT_RED);
+      }
+
+      // Gorillas and frogs, standing on their feet. Frogs puff out of step.
+      for (uint8_t i = 0; i < GOLF_MAX_FOES; ++i) {
+        const GolfFoe& e = foes[i];
+        if (!e.active) continue;
+        const int16_t mid = lroundf(e.x) - left;
+        const int16_t feet = lroundf(e.y) - up;
+        if (mid < -20 || mid > W + 20) continue;
+        if (e.kind != GOLF_FROG) {
+          drawArt(d, mid - 11, feet - 20, 23, 20,
+                  e.kind == GOLF_RED_GORILLA ? sfbRedGorilla : sfbGorilla);
+        } else if (e.air) {
+          drawArt(d, mid - 12, feet - 25, 24, 25, sfbFrogLeaping);
+        } else if ((millis() / 1200 + i) % 2 != 0) {
+          drawArt(d, mid - 12, feet - 20, 25, 20, sfbFrogPuffed);
+        } else {
+          drawArt(d, mid - 11, feet - 20, 22, 20, sfbFrog);
+        }
+      }
 
       // The golf egg, its wings down for a moment after each flap. The middle
       // of its picture sits a pixel high so the egg rests on the ground.
@@ -2022,14 +2907,20 @@ void runFlashyGolf(TFT_eSPI& display) {
       if (sunk) {
         d.fillRoundRect(40, 60, W - 80, 110, 8, TFT_BLACK);
         d.drawRoundRect(40, 60, W - 80, 110, 8, TFT_YELLOW);
-        snprintf(line, sizeof(line), "In the hole: %u", flaps);
+        snprintf(line, sizeof(line), secretExit ? "Secret exit: %u" : "In the hole: %u",
+                 flaps);
         text(d, line, W / 2, 76, TFT_YELLOW, 2);
         golfStar(d, W / 2 - 28, 112, 20, GOLF_GOLD, flaps <= level.gold);
         golfStar(d, W / 2 + 28, 112, 20, GOLF_SILVER, flaps <= level.silver);
         text(d, newBest ? "New best!" : "", W / 2, 140, TFT_WHITE);
+        const uint8_t after = secretExit && level.secret >= 1
+                                  ? level.secret - 1
+                                  : chosen + 1;
         text(d,
-             chosen + 1 < GOLF_COUNT ? "1 again  4 next level  3 levels"
-                                     : "1 again  4 or 3: levels",
+             after < GOLF_COUNT
+                 ? (secretExit ? "1 again  4 secret level  3 levels"
+                               : "1 again  4 next level  3 levels")
+                 : "1 again  4 or 3: levels",
              W / 2, 156, TFT_WHITE);
       }
     });

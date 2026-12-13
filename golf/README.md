@@ -71,6 +71,9 @@ count back at zero (and the bricks back).
   on top (the egg can land on it but rise through it) and `V` underneath. Every
   other way the egg passes through. One that touches grass, or another grassy
   block, is drawn grassy. Gorillas and frogs walk through them.
+- **Gorilla stacks:** gorillas drawn one right above another (`G` over `G`, or
+  over `g`) stand on each other's heads: the bottom one hops or walks and the
+  rest ride it.
 - **Portals:** the egg goes into a portal and comes out of the other with the
   same digit, at the same speed but leaving the way that portal faces (its
   direction is kept if the exit is boxed in), and cannot go back in until it has left that

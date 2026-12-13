@@ -730,6 +730,7 @@ struct GolfFoe {
   int8_t dir;    // red gorilla: the way it walks
   float x, y, vy;
   float homeX;
+  uint8_t carrier;  // 1 + the gorilla it stands on, 0 for none
 };
 
 float golfFoeHalfWidth(uint8_t kind) { return kind == GOLF_FROG ? 10.0f : 8.0f; }
@@ -751,7 +752,7 @@ float golfFloorBelow(const GolfGrid& grid, float left, float right, float y) {
 // One frame for a gorilla or frog. Normal gorillas stay put and hop now and
 // then, red ones also walk back and forth, and frogs jump straight up and down.
 void golfFoeStep(GolfFoe& e, const GolfGrid& grid) {
-  if (!e.active) return;
+  if (!e.active || e.carrier != 0) return;  // one on a head rides it
   const float half = golfFoeHalfWidth(e.kind);
   const float height = golfFoeHeight(e.kind);
   const float below =
@@ -816,6 +817,28 @@ void golfFoeStep(GolfFoe& e, const GolfGrid& grid) {
 }
 
 // A gorilla or frog knocks the egg away from it, hard. True if it did.
+// Gorillas drawn on top of each other in the map stand in a stack: the bottom
+// one walks and hops, and the ones above ride on its head.
+void golfFoeRide(GolfFoe* foes, uint8_t count) {
+  for (uint8_t pass = 0; pass < count; ++pass) {  // a stack is a few high
+    bool moved = false;
+    for (uint8_t i = 0; i < count; ++i) {
+      GolfFoe& e = foes[i];
+      if (e.carrier == 0) continue;
+      const GolfFoe& under = foes[e.carrier - 1];
+      const float y = under.y - golfFoeHeight(under.kind);
+      moved |= e.x != under.x || e.y != y;
+      e.x = under.x;
+      e.y = y;
+      e.vy = under.vy;
+      e.air = under.air;
+      e.active = under.active;
+      if (e.kind == GOLF_RED_GORILLA) e.dir = under.dir;
+    }
+    if (!moved) break;
+  }
+}
+
 bool golfFoeBounce(GolfBall& b, const GolfFoe& e) {
   const float half = golfFoeHalfWidth(e.kind);
   const float rx = e.x - half, ry = e.y - golfFoeHeight(e.kind);
@@ -2603,7 +2626,7 @@ void runFlashyGolf(TFT_eSPI& display) {
     holes[0].active = holes[1].active = false;
     portalCount = 0;
     secretExit = false;
-    for (GolfFoe& foe : foes) foe.active = false;
+    for (GolfFoe& foe : foes) foe.active = false, foe.carrier = 0;
     uint8_t foeCount = 0;
     for (int16_t row = 0; row < level.height; ++row) {
       for (int16_t col = 0; col < level.columns; ++col) {
@@ -2635,6 +2658,16 @@ void runFlashyGolf(TFT_eSPI& display) {
           e.y = (row + 1) * 16.0f;
           e.dir = random(2) == 0 ? -1 : 1;
           e.wait = static_cast<uint8_t>(random(40));
+        }
+      }
+    }
+    // A gorilla drawn right above another stands on its head.
+    for (uint8_t i = 0; i < foeCount; ++i) {
+      if (foes[i].kind == GOLF_FROG) continue;
+      for (uint8_t j = 0; j < foeCount; ++j) {
+        if (j != i && foes[j].kind != GOLF_FROG && foes[j].x == foes[i].x &&
+            foes[j].y == foes[i].y + 16.0f) {
+          foes[i].carrier = j + 1;
         }
       }
     }
@@ -2715,12 +2748,13 @@ void runFlashyGolf(TFT_eSPI& display) {
     }
     // They start on the ground below where they were drawn.
     for (GolfFoe& e : foes) {
-      if (!e.active) continue;
+      if (!e.active || e.carrier != 0) continue;
       const float half = golfFoeHalfWidth(e.kind);
       const float ground =
           golfFloorBelow(grid, e.x - half, e.x + half - 0.01f, e.y);
       if (ground < GOLF_NO_FLOOR) e.y = ground;
     }
+    golfFoeRide(foes, GOLF_MAX_FOES);  // the stacked ones onto their carriers
     camera = constrain(ball.x - W / 2, 0.0f, level.columns * 16.0f - W);
     // The view follows the egg up and down; a hole of a screenful sits still.
     lift = min(level.height * 16.0f - H, ball.y - 80);
@@ -2788,6 +2822,7 @@ void runFlashyGolf(TFT_eSPI& display) {
     }
 
     for (GolfFoe& e : foes) golfFoeStep(e, grid);
+    golfFoeRide(foes, GOLF_MAX_FOES);
     const bool grounded = golfFrame(ball, grid, holes, foes);
     ball.warped = false;
     golfPortals(ball, portals, portalCount);

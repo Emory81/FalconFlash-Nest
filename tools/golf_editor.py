@@ -274,7 +274,7 @@ def make_look(grid):
     C cloud, H dirt, W white background, B brick, = wood, None for open sky.
     A hole looks like dark grass or sand if it touches some (beside it
     or under it; dark wins), and like grass if not. A portal looks like the block behind it, if it has one; the start, a
-    gorilla or a frog only like dirt. Follows golfLook() in the game."""
+    gorilla or a frog only like dirt or white background. Follows golfLook() in the game."""
     width, rows = len(grid[0]), len(grid)
 
     def at(x, y):
@@ -284,8 +284,8 @@ def make_look(grid):
         ch = at(x, y)
         if ch in golf.PORTALS:
             return portal_backing(at, x, y)
-        if ch in "SGgf":  # these only sit in front of dirt
-            return portal_backing(at, x, y, "H")
+        if ch in "SGgf":  # these only sit in front of dirt or white
+            return portal_backing(at, x, y, "WH")
         if ch in "FQ":
             left = x - 1 if at(x - 1, y) == ch else x
             around = (at(left - 1, y), at(left + 2, y), at(left, y + 1),
@@ -402,7 +402,7 @@ def tile_keys(grid):
                 continue
             key = key_of(kind, x, y)
             if kind in golf.RAMPS:  # the block behind it, if surrounded by one
-                back = portal_backing(at, x, y, "H")
+                back = portal_backing(at, x, y, "WH")
                 key += (key_of(back, x, y) if back else None,)
             keys[x, y] = key
     return keys

@@ -79,7 +79,7 @@ count back at zero (and the bricks back).
   direction is kept if the exit is boxed in), and cannot go back in until it has left that
   one. Each digit must be used twice (up to nine pairs).
   A portal is drawn in front of the blocks around it (the start `S`, gorillas,
-  frogs and ramps do the same, but only with dirt): whichever of grass, dirt,
+  frogs and ramps do the same, but only with dirt or white background): whichever of grass, dirt,
   white background, wood or cloud more of its four neighbours are than open air
   (or that is on two opposite sides) shows behind it, and it stays passable. On
   open ground it has no backing.

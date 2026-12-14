@@ -7,6 +7,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <new>
 #include <memory>
 
 #include "audio/audio_helper.h"
@@ -2616,8 +2617,23 @@ void runFlashyGolf(TFT_eSPI& display) {
   uint8_t portalCount = 0;
   bool secretExit = false;  // it went into the secret hole
   // The map is copied, as bricks break; the gorillas and frogs are lifted out.
-  std::unique_ptr<char[]> cells(new char[GOLF_MAX_CELLS * 2]);
-  GolfGrid grid = {cells.get(), 0, 0, cells.get() + GOLF_MAX_CELLS};
+  // Room for the biggest map, and for what is behind each ramp in it.
+  size_t mostCells = 0;
+  for (uint8_t i = 0; i < GOLF_COUNT; ++i) {
+    mostCells = max<size_t>(mostCells, GOLF_LEVELS[i].columns *
+                                           static_cast<size_t>(GOLF_LEVELS[i].height));
+  }
+  std::unique_ptr<char[]> cells(new (std::nothrow) char[mostCells * 2]);
+  if (!cells) {
+    display.fillScreen(TFT_BLACK);
+    display.setTextDatum(MC_DATUM);
+    display.setTextColor(TFT_WHITE, TFT_BLACK);
+    display.drawString("Not enough memory", display.width() / 2,
+                       display.height() / 2);
+    delay(1500);
+    return;
+  }
+  GolfGrid grid = {cells.get(), 0, 0, cells.get() + mostCells};
   GolfFoe foes[GOLF_MAX_FOES] = {};
   float camera = 0;
   float lift = 0;  // the world y at the top of the screen: below 0 above the map
@@ -2684,7 +2700,7 @@ void runFlashyGolf(TFT_eSPI& display) {
     // A portal sits in front of the blocks around it: the kind (grass, dirt,
     // white background, wood or cloud) that more of its four neighbours are than
     // open air, or that is on two opposite sides. The start, a gorilla, a frog
-    // or a ramp does the same with dirt only. It is drawn, not solid.
+    // or a ramp does the same with dirt or white background only. It is drawn, not solid.
     for (int16_t row = 0; row < level.height; ++row) {
       for (int16_t col = 0; col < level.columns; ++col) {
         const char tile = level.rows[row][col];
@@ -2721,9 +2737,9 @@ void runFlashyGolf(TFT_eSPI& display) {
         }
         char best = 0;
         int most = 0;
-        // A portal takes any block; the rest only dirt, when it is all around.
+        // A portal takes any block; the rest only dirt or white background.
         const bool portal = tile >= '1' && tile <= '9';
-        const char* wanted = portal ? "WHX=YDC" : "H";
+        const char* wanted = portal ? "WHX=YDC" : "WH";
         for (const char* w = wanted; *w != 0; ++w) {  // first of equals
           const char want = *w;
           if (want == 0) continue;

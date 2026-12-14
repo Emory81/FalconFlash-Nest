@@ -160,23 +160,26 @@ class Art(birds.Art):
                      fill=(0, 0, 0, 255) if secret else (230, 30, 30, 255))
         return image
 
-    def portal(self, digit, ax=0, ay=0):
-        """An oval ring in its own color, upright when the open air is beside
-        it and lying down when it is above or below, its dark opening shifted
-        toward the air, and a speck in it. Follows drawGolfPortal()."""
-        image = Image.new("RGBA", (TILE, TILE), (0, 0, 0, 0))
+    def portal(self, digit, ax=0, ay=0, w=TILE, h=TILE):
+        """An oval ring in its own color as big as its w x h pixels (a group
+        of touching tiles), upright when taller than wide or when the open air
+        is beside it and lying down when wider or when the air is above or
+        below, its dark opening shifted toward the air, and a speck in it.
+        Follows drawGolfPortal()."""
+        image = Image.new("RGBA", (w, h), (0, 0, 0, 0))
         draw = ImageDraw.Draw(image)
         color = PORTAL_RGB[int(digit) - 1] + (255,)
-        lying = abs(ay) > abs(ax)
-        rx, ry = (8, 6) if lying else (6, 8)
-        cx = cy = 8
+        lying = w > h if w != h else abs(ay) > abs(ax)
+        rx = w // 2 if lying else w // 2 - 2
+        ry = h // 2 - 2 if lying else h // 2
+        cx, cy = w // 2, h // 2
         draw.ellipse((cx - rx, cy - ry, cx + rx - 1, cy + ry - 1), fill=color)
         ox, oy = ax * 2, ay * 2
         draw.ellipse((cx + ox - rx + 3, cy + oy - ry + 3,
                       cx + ox + rx - 4, cy + oy + ry - 4),
                      fill=(0, 0, 0, 255))
-        sx, sy = (cx + ox + 2, cy + oy - 1) if not lying else (
-            cx + ox + 1, cy + oy - 2)
+        sx = cx + ox + int((rx - 3) * 0.6)
+        sy = cy + oy - int((ry - 3) * 0.3)
         draw.rectangle((sx - 1, sy - 1, sx, sy), fill=(255, 255, 255, 255))
         return image
 
@@ -240,11 +243,33 @@ def ramp_edges(ch):
             + ("d" if max(at_left, at_right) <= 16 else ""))
 
 
+def portal_groups(grid, at):
+    """[(digit, {(x, y), ...})]: touching tiles of one digit are one portal."""
+    found = []
+    left = {(x, y) for y, row in enumerate(grid)
+            for x, ch in enumerate(row) if ch in golf.PORTALS}
+    while left:
+        start = left.pop()
+        digit = at(*start)
+        stack, group = [start], set()
+        while stack:
+            x, y = stack.pop()
+            group.add((x, y))
+            for cell in ((x - 1, y), (x + 1, y), (x, y - 1), (x, y + 1)):
+                if cell in left and at(*cell) == digit:
+                    left.discard(cell)
+                    stack.append(cell)
+        found.append((digit, group))
+    return found
+
+
 def portal_facing(at, x, y):
     """Which way a portal's open air is, as (across, down), each -1, 0 or 1."""
-    def air(c, r):
+    mine = at(x, y)
+
+    def air(c, r):  # touching tiles of its own digit are part of it
         ch = at(c, r)
-        return ch == "." or ch in "SGgf" or ch in golf.PORTALS
+        return ch == "." or ch in "SGgf" or (ch in golf.PORTALS and ch != mine)
     if not any(air(x + dx, y + dy) for dx, dy in
                ((-1, 0), (1, 0), (0, -1), (0, 1))):
         def air(c, r):  # boxed in: it points at a background tile instead
@@ -259,7 +284,9 @@ def portal_backing(at, x, y, kinds="WHX=YDC"):
     "WHX=YDC" wins. Follows the start of a hole in the game."""
     around = [at(x - 1, y), at(x + 1, y), at(x, y - 1), at(x, y + 1)]
     around = ["H" if c == "h" else c for c in around]  # dirt background too
-    air = sum(c in "." or c in "SGgf" or c in golf.PORTALS for c in around)
+    mine = at(x, y)
+    air = sum(c == "." or c in "SGgf" or (c in golf.PORTALS and c != mine)
+              for c in around)
     best, most = None, 0
     for want in kinds:
         count = around.count(want)
@@ -486,12 +513,20 @@ class Renderer:
                     paste_clipped(image, sprite,
                                   px + (TILE - sprite.width) // 2,
                                   floor - sprite.height)
-                elif ch in golf.PORTALS:
-                    paste_clipped(image, art.portal(
-                        ch, *portal_facing(at, x, y)), px, floor - TILE)
                 elif ch in "FQ" and (x == 0 or row[x - 1] != ch):
                     paste_clipped(image, art.hole(ch == "Q"), px,
                                   floor - TILE - art.FLAG)
+        for digit, cells in portal_groups(grid, at):  # touching tiles: one
+            xs = [c for c, _ in cells]
+            ys = [r for _, r in cells]
+            sums = [portal_facing(at, c, r) for c, r in cells]
+            ax = sum(s[0] for s in sums)
+            ay = sum(s[1] for s in sums)
+            w = (max(xs) - min(xs) + 1) * TILE
+            h = (max(ys) - min(ys) + 1) * TILE
+            paste_clipped(image, art.portal(
+                digit, (ax > 0) - (ax < 0), (ay > 0) - (ay < 0), w, h),
+                min(xs) * TILE - left, min(ys) * TILE - top)
         return image
 
 

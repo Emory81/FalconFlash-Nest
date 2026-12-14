@@ -78,7 +78,12 @@ count back at zero (and the bricks back).
 - **Portals:** the egg goes into a portal and comes out of the other with the
   same digit, at the same speed but leaving the way that portal faces (its
   direction is kept if the exit is boxed in), and cannot go back in until it has left that
-  one. Each digit must be used twice (up to nine pairs).
+  one. The egg goes in as soon as it touches any part of a portal's tile. Each
+  digit must be used for two portals (up to nine pairs); tiles of one digit that
+  touch make one bigger portal, drawn as one large oval, so `1` over `1` is a
+  tall portal and the egg comes out of the middle of the other one. A group
+  counts as the whole box around its tiles: if the ends are filled in, the gap
+  between them (say an `L` shape's corner) is part of the portal too.
   A portal is drawn in front of the blocks around it (the start `S`, gorillas,
   frogs and ramps do the same, but only with dirt or white background): whichever of grass, dirt,
   white background, wood or cloud more of its four neighbours are than open air

@@ -658,32 +658,88 @@ struct GolfHole {
   bool secret;   // the black-flag hole: a secret exit
 };
 
-// One end of a pair of portals; x and y are its middle.
+// One tile of a portal; x and y are its middle. Tiles of the same digit that
+// touch make one bigger portal (a group) with a bounding box and a middle.
 struct GolfPortal {
   int16_t x, y;
-  uint8_t id;  // 1 to 9: the two with the same number are linked
+  uint8_t id;  // 1 to 9: the two portals with the same number are linked
   int8_t ax, ay;  // which way the open air is: -1, 0 or 1 across and down
+  uint8_t group;  // the touching tiles of one digit all share one
+  int16_t cx, cy;  // the middle of its group
+  int16_t w, h;    // and its size in pixels
 };
-constexpr uint8_t GOLF_MAX_PORTALS = 18;
-constexpr float GOLF_PORTAL_R = 8.0f;  // the egg's middle this close goes in
+constexpr uint8_t GOLF_MAX_PORTALS = 36;
+constexpr float GOLF_PORTAL_TOUCH = 3.0f;  // how far past a tile counts as leaving
 
-// The egg goes in one portal and comes out of the one linked to it, keeping
-// its speed, but leaving the way that portal faces. It cannot go back in until it has left the one it came out of.
+// Whether the egg overlaps this portal, even just a corner of it. A portal is
+// the whole box around its tiles, so a gap between filled ends is part of it.
+bool golfTouchesPortal(const GolfBall& b, const GolfPortal& p, float reach) {
+  const float halfW = p.w / 2.0f, halfH = p.h / 2.0f;
+  const float dx = b.x - constrain(b.x, p.cx - halfW, p.cx + halfW);
+  const float dy = b.y - constrain(b.y, p.cy - halfH, p.cy + halfH);
+  return dx * dx + dy * dy < reach * reach;
+}
+
+// Tiles of one digit that touch are one portal: join them into groups, and give
+// each its middle and size, and the way the air is from all of it together.
+void golfGroupPortals(GolfPortal* portals, uint8_t count) {
+  for (uint8_t i = 0; i < count; ++i) portals[i].group = i;
+  for (bool changed = true; changed;) {
+    changed = false;
+    for (uint8_t i = 0; i < count; ++i) {
+      for (uint8_t j = 0; j < count; ++j) {
+        const int dx = abs(portals[i].x - portals[j].x);
+        const int dy = abs(portals[i].y - portals[j].y);
+        if (portals[i].id == portals[j].id && dx + dy == 16 &&
+            portals[j].group < portals[i].group) {
+          portals[i].group = portals[j].group;
+          changed = true;
+        }
+      }
+    }
+  }
+  for (uint8_t i = 0; i < count; ++i) {
+    int16_t left = portals[i].x, right = left, top = portals[i].y, bottom = top;
+    int sumX = 0, sumY = 0;
+    for (uint8_t j = 0; j < count; ++j) {
+      if (portals[j].group != portals[i].group) continue;
+      left = min(left, portals[j].x);
+      right = max(right, portals[j].x);
+      top = min(top, portals[j].y);
+      bottom = max(bottom, portals[j].y);
+      sumX += portals[j].ax;
+      sumY += portals[j].ay;
+    }
+    portals[i].cx = (left + right) / 2;
+    portals[i].cy = (top + bottom) / 2;
+    portals[i].w = right - left + 16;
+    portals[i].h = bottom - top + 16;
+    portals[i].ax = (sumX > 0) - (sumX < 0);
+    portals[i].ay = (sumY > 0) - (sumY < 0);
+  }
+}
+
+// The egg goes in a portal the moment it touches any part of one of its tiles,
+// and comes out of the one linked to it, keeping its speed, but leaving the
+// way that portal faces. It cannot go back in until it has left the one it came
+// out of.
 void golfPortals(GolfBall& b, const GolfPortal* portals, uint8_t count) {
   int8_t inside = -1;
   bool near = false;
   for (uint8_t i = 0; i < count; ++i) {
-    const float dx = b.x - portals[i].x, dy = b.y - portals[i].y;
-    const float d2 = dx * dx + dy * dy;
-    if (d2 < GOLF_PORTAL_R * GOLF_PORTAL_R && inside < 0) inside = i;
-    if (d2 < 12.0f * 12.0f) near = true;
+    if (golfTouchesPortal(b, portals[i], GOLF_R) && inside < 0) inside = i;
+    if (b.portal != 0 && portals[i].group + 1 == b.portal &&
+        golfTouchesPortal(b, portals[i], GOLF_R + GOLF_PORTAL_TOUCH)) {
+      near = true;
+    }
   }
   if (!near) b.portal = 0;
   if (inside < 0 || b.portal != 0) return;
   for (uint8_t j = 0; j < count; ++j) {
-    if (j != inside && portals[j].id == portals[inside].id) {
-      b.x = portals[j].x;
-      b.y = portals[j].y;
+    if (portals[j].group != portals[inside].group &&
+        portals[j].id == portals[inside].id) {
+      b.x = portals[j].cx;
+      b.y = portals[j].cy;
       // The speed stays the same; it leaves the way the exit portal faces.
       const float fx = portals[j].ax, fy = portals[j].ay;
       if (fx != 0 || fy != 0) {
@@ -692,7 +748,7 @@ void golfPortals(GolfBall& b, const GolfPortal* portals, uint8_t count) {
         b.vx = speed * fx / len;
         b.vy = speed * fy / len;
       }
-      b.portal = j + 1;
+      b.portal = portals[j].group + 1;
       b.warped = true;
       return;
     }
@@ -1436,19 +1492,22 @@ void drawGolfTile(TFT_eSPI& d, const GolfGrid& g, int16_t col, int16_t row,
   }
 }
 
-// A portal, an arch in its own color with a speck circling the opening.
+// A portal: an oval ring in its own color with a speck circling the opening,
+// as big as the group of tiles it is made of.
 void drawGolfPortal(TFT_eSPI& d, int16_t cx, int16_t cy, const GolfPortal& p) {
   const uint8_t* rgb = GOLF_PORTAL_RGB[(p.id + 8) % 9];
   const uint16_t color = d.color565(rgb[0], rgb[1], rgb[2]);
-  // An oval ring, upright when the open air is beside it and lying down when
-  // it is above or below; its dark opening is shifted toward the air.
-  const bool lying = abs(p.ay) > abs(p.ax);
-  const int16_t rx = lying ? 8 : 6, ry = lying ? 6 : 8;
+  // Upright when it is taller than wide or the open air is beside it; lying
+  // down when wider, or when the air is above or below. The dark opening is
+  // shifted toward the air.
+  const bool lying = p.w != p.h ? p.w > p.h : abs(p.ay) > abs(p.ax);
+  const int16_t rx = lying ? p.w / 2 : p.w / 2 - 2;
+  const int16_t ry = lying ? p.h / 2 - 2 : p.h / 2;
   d.fillEllipse(cx, cy, rx, ry, color);
   const int16_t ox = p.ax * 2, oy = p.ay * 2;
   d.fillEllipse(cx + ox, cy + oy, rx - 3, ry - 3, TFT_BLACK);
   const float angle = millis() / 160.0f + p.id;
-  const float sx = lying ? 4.0f : 2.0f, sy = lying ? 2.0f : 4.0f;
+  const float sx = (rx - 3) * 0.6f, sy = (ry - 3) * 0.6f;
   d.fillRect(cx + ox + lroundf(cosf(angle) * sx) - 1,
              cy + oy + lroundf(sinf(angle) * sy) - 1, 2, 2, TFT_WHITE);
 }
@@ -2674,7 +2733,7 @@ void runFlashyGolf(TFT_eSPI& display) {
         } else if (portal && portalCount < GOLF_MAX_PORTALS) {
           portals[portalCount++] = {static_cast<int16_t>(col * 16 + 8),
                                     static_cast<int16_t>(row * 16 + 8),
-                                    static_cast<uint8_t>(tile - '0')};
+                                    static_cast<uint8_t>(tile - '0'), 0, 0};
         } else if (foe && foeCount < GOLF_MAX_FOES) {
           GolfFoe& e = foes[foeCount++];
           e = {};
@@ -2723,7 +2782,7 @@ void runFlashyGolf(TFT_eSPI& display) {
           // 0 is open air; anything else that is not a backing is neutral
           kind[i] = strchr("XYDHW=C", c) != nullptr ? c
                     : (c == '.' || c == 'S' || c == 'G' || c == 'g' ||
-                       c == 'f' || (c >= '1' && c <= '9'))
+                       c == 'f' || (c >= '1' && c <= '9' && c != tile))
                         ? 0
                         : 1;
         }
@@ -2763,6 +2822,7 @@ void runFlashyGolf(TFT_eSPI& display) {
         }
       }
     }
+    golfGroupPortals(portals, portalCount);  // touching tiles make one portal
     // A direction block touching grass, or another grassy one, is drawn grassy:
     // lower case in the copy.
     for (bool changed = true; changed;) {
@@ -2935,7 +2995,13 @@ void runFlashyGolf(TFT_eSPI& display) {
         }
       }
       for (uint8_t i = 0; i < portalCount; ++i) {
-        drawGolfPortal(d, portals[i].x - left, portals[i].y - up, portals[i]);
+        bool first = true;  // a group is drawn once, from its first tile
+        for (uint8_t j = 0; j < i; ++j) {
+          first &= portals[j].group != portals[i].group;
+        }
+        if (first) {
+          drawGolfPortal(d, portals[i].cx - left, portals[i].cy - up, portals[i]);
+        }
       }
       // The cups, then their flag posts standing in them: red for the hole,
       // black for the secret exit.

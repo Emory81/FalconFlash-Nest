@@ -30,6 +30,24 @@ ENEMIES = "Ggf"
 MAX_ENEMIES = 24
 
 
+def portal_groups(rows, digit):
+    """The portals of one digit as sets of (x, y): touching tiles are one."""
+    left = {(x, y) for y, row in enumerate(rows)
+            for x, ch in enumerate(row) if ch == digit}
+    groups = []
+    while left:
+        stack, group = [left.pop()], set()
+        while stack:
+            x, y = stack.pop()
+            group.add((x, y))
+            for cell in ((x - 1, y), (x + 1, y), (x, y - 1), (x, y + 1)):
+                if cell in left:
+                    left.discard(cell)
+                    stack.append(cell)
+        groups.append(group)
+    return groups
+
+
 def read(path: Path):
     lines = [line.rstrip() for line in path.read_text("utf-8").splitlines()]
     while lines and not lines[-1]:
@@ -69,10 +87,10 @@ def read(path: Path):
     if queens not in (0, 2) or (queens and not any("QQ" in r for r in rows)):
         raise ValueError("a secret hole is written QQ, and there is at most one")
     for digit in PORTALS:
-        count = sum(row.count(digit) for row in rows)
+        count = len(portal_groups(rows, digit))
         if count not in (0, 2):
-            raise ValueError(f"portal {digit} needs exactly two ends, "
-                             f"it has {count}")
+            raise ValueError(f"portal {digit} needs exactly two ends "
+                             f"(tiles that touch are one), it has {count}")
     if sum(row.count(ch) for row in rows for ch in ENEMIES) > MAX_ENEMIES:
         raise ValueError(f"at most {MAX_ENEMIES} gorillas and frogs")
     return gold, silver, secret, width, rows

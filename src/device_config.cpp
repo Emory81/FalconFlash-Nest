@@ -101,6 +101,15 @@ const DeviceConfig& deviceConfig() {
   return config;
 }
 
+void setAudioMuted(bool muted) {
+  config.audioMuted = muted;
+  Preferences preferences;
+  if (preferences.begin(CONFIG_NAMESPACE, false)) {
+    preferences.putBool(AUDIO_MUTED_KEY, muted);
+    preferences.end();
+  }
+}
+
 void releaseDeviceConfigForGames() {
   const auto release = [](String& value) {
     value = static_cast<const char*>(nullptr);

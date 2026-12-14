@@ -17,5 +17,7 @@ struct DeviceConfig {
 // seeds these values once; OTA builds only read the existing values.
 bool initDeviceConfig();
 const DeviceConfig& deviceConfig();
+// Mute or unmute all sound, and keep the choice across restarts.
+void setAudioMuted(bool muted);
 // Drop pairing, API, and update strings. Game files keep their own address.
 void releaseDeviceConfigForGames();

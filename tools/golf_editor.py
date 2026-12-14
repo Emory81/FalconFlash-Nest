@@ -42,6 +42,7 @@ PALETTE = [
     ("Terrain", [("X", "Grass"), ("H", "Dirt"), ("Y", "Sand (yellow grass)"),
                  ("D", "Dark grass (no lift)"),
                  ("=", "Wood"), ("B", "Brick (breaks)"), ("C", "Cloud"),
+                 ("h", "Dirt background (not solid)"),
                  ("W", "White background"), ("~", "Water (kills)"),
                  (".", "Eraser (air)")]),
     ("Ramps", [("/", "45 degrees, rising"), ("\\", "45 degrees, falling"),
@@ -258,6 +259,7 @@ def portal_backing(at, x, y, kinds="WHX=YDC"):
     open air, or that is on two opposite sides. The first of equals in
     "WHX=YDC" wins. Follows the start of a hole in the game."""
     around = [at(x - 1, y), at(x + 1, y), at(x, y - 1), at(x, y + 1)]
+    around = ["H" if c == "h" else c for c in around]  # dirt background too
     air = sum(c in "." or c in "SGgf" or c in golf.PORTALS for c in around)
     best, most = None, 0
     for want in kinds:
@@ -291,6 +293,8 @@ def make_look(grid):
             around = (at(left - 1, y), at(left + 2, y), at(left, y + 1),
                       at(left + 1, y + 1))
             return "D" if "D" in around else "Y" if "Y" in around else "X"
+        if ch == "h":  # dirt background looks like dirt
+            return "H"
         return ch if (ch in "XYDCHWB=~" or ch in golf.RAMPS
                       or ch in golf.ARROWS) else None
 
@@ -596,7 +600,7 @@ class Editor:
     def icon(self, ch):
         image = Image.new("RGBA", (TILE, TILE), (0, 0, 0, 0))
         art = self.art
-        keys = {"X": "grass", "H": "dirt", "Y": "yellow", "D": "dark", "C": "cloud",
+        keys = {"X": "grass", "H": "dirt", "h": "dirt", "Y": "yellow", "D": "dark", "C": "cloud",
                 "W": "cloudbg"}
         if ch in keys:
             image = art.tiles[keys[ch]]
@@ -651,7 +655,7 @@ class Editor:
 
         # keys pick a block; pressing again swaps between two, as 1 does for
         # grass and sand
-        for key, choices in (("1", ("X", "Y")), ("2", ("H",)), ("3", ("=",)),
+        for key, choices in (("1", ("X", "Y")), ("2", ("H", "h")), ("3", ("=",)),
                              ("4", ("B",)), ("5", ("C",)), ("6", ("W",)),
                              ("7", ("~",)), ("r", ("/", "\\")), ("d", ("D",)),
                              ("s", ("S",)), ("h", ("F", "Q")),

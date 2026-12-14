@@ -2,6 +2,7 @@
 
 #include <Arduino.h>
 
+#include "audio/audio_helper.h"
 #include "device_config.h"
 #include "display/battery_icon.h"
 #include "game_assets.h"
@@ -54,6 +55,8 @@ uint8_t topRow = 0;  // first row on screen
 constexpr uint32_t SELECT_MAX_MS = 600;
 constexpr uint32_t SHUTDOWN_HOLD_MS = 3000;
 constexpr uint32_t BACK_HOLD_MS = 1500;
+// With nothing to go back to, holding BTN4 mutes or unmutes all sound.
+constexpr uint32_t MUTE_HOLD_MS = 1200;
 
 int16_t tileX(uint8_t index) {
   return TILE_LEFT + (index % 3) * (TILE_WIDTH + TILE_GAP);
@@ -293,6 +296,25 @@ void drawHoldBar(TFT_eSPI& display, bool& showing, uint32_t held,
                    TFT_YELLOW);
 }
 
+// Flip the sound on or off and say so for a moment.
+void toggleMute(TFT_eSPI& display) {
+  const bool muted = !deviceConfig().audioMuted;
+  setAudioMuted(muted);
+  const int16_t top = display.height() - 24;
+  display.fillRect(0, top, display.width(), 24, MENU_BG);
+  display.setTextSize(2);
+  display.setTextColor(muted ? TFT_ORANGE : TFT_GREEN, MENU_BG);
+  display.setTextDatum(MC_DATUM);
+  display.drawString(muted ? "Sound off" : "Sound on", display.width() / 2,
+                     top + 12);
+  if (!muted) {  // a short chirp to show it is back
+    audioBegin();
+    audioPlayTone(880, 60);
+    audioEnd();
+  }
+  delay(700);
+}
+
 void launchSelectedGame(TFT_eSPI& display, uint8_t selectedIndex) {
   switch (selectedIndex) {
     case 0:
@@ -385,8 +407,6 @@ bool showGameMenu(TFT_eSPI& display, bool canGoBack, bool gamesOnly) {
       selectedIndex = 0;
       topRow = 0;
       drawMenu(display, selectedIndex, assets, canGoBack);
-    } else if (button == Button::Button4 && !canGoBack) {
-      moveTo((selectedIndex + 1) % listedCount());
     } else if (button == Button::Button3 || button == Button::Button4) {
       holding = button;
       pressedAt = millis();
@@ -394,8 +414,9 @@ bool showGameMenu(TFT_eSPI& display, bool canGoBack, bool gamesOnly) {
 
     if (holding != Button::None) {
       const uint32_t held = millis() - pressedAt;
-      const uint32_t needed =
-          holding == Button::Button3 ? SHUTDOWN_HOLD_MS : BACK_HOLD_MS;
+      const uint32_t needed = holding == Button::Button3 ? SHUTDOWN_HOLD_MS
+                              : canGoBack                ? BACK_HOLD_MS
+                                                         : MUTE_HOLD_MS;
       if (readButton() != holding) {  // let go
         const bool tap = held < SELECT_MAX_MS;
         if (showingBar) drawMenu(display, selectedIndex, assets, canGoBack);
@@ -412,6 +433,12 @@ bool showGameMenu(TFT_eSPI& display, bool canGoBack, bool gamesOnly) {
           bindSuperFlashyArt(menuArt);
           drawMenu(display, selectedIndex, assets, canGoBack);
         }
+        holding = Button::None;
+      } else if (held >= needed && holding == Button::Button4 && !canGoBack) {
+        toggleMute(display);  // held BTN4 with nowhere to go back to
+        waitForButtonRelease();
+        showingBar = false;
+        drawMenu(display, selectedIndex, assets, canGoBack);
         holding = Button::None;
       } else if (held >= needed) {
         const bool off = holding == Button::Button3;

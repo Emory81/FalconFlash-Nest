@@ -1143,6 +1143,7 @@ char golfLook(const GolfGrid& g, int16_t col, int16_t row) {
   }
   GolfSlope slope;
   float fx, fy;
+  if (t == 'h') return 'H';  // dirt background: looks like dirt, not solid
   return t == 'X' || t == 'Y' || t == 'D' || t == 'C' || t == 'H' ||
                  t == 'W' || t == 'B' || t == '=' || t == '~' ||
                  golfSlope(t, slope) || golfArrowFace(t, fx, fy)
@@ -2716,7 +2717,8 @@ void runFlashyGolf(TFT_eSPI& display) {
         for (uint8_t i = 0; i < 4; ++i) {
           const bool in = nearC[i] >= 0 && nearC[i] < level.columns &&
                           nearR[i] >= 0 && nearR[i] < level.height;
-          const char c = in ? level.rows[nearR[i]][nearC[i]] : 'B';
+          char c = in ? level.rows[nearR[i]][nearC[i]] : 'B';
+          if (c == 'h') c = 'H';  // dirt background counts as dirt
           // 0 is open air; anything else that is not a backing is neutral
           kind[i] = strchr("XYDHW=C", c) != nullptr ? c
                     : (c == '.' || c == 'S' || c == 'G' || c == 'g' ||

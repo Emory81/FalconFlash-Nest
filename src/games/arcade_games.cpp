@@ -2723,7 +2723,9 @@ void runFlashyGolf(TFT_eSPI& display) {
         int most = 0;
         // A portal takes any block; the rest only dirt, when it is all around.
         const bool portal = tile >= '1' && tile <= '9';
-        for (const char want : portal ? "WHX=YDC" : "H") {  // first of equals
+        const char* wanted = portal ? "WHX=YDC" : "H";
+        for (const char* w = wanted; *w != 0; ++w) {  // first of equals
+          const char want = *w;
           if (want == 0) continue;
           int count = 0;
           for (uint8_t i = 0; i < 4; ++i) count += kind[i] == want;

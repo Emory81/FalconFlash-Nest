@@ -55,8 +55,11 @@ uint8_t topRow = 0;  // first row on screen
 constexpr uint32_t SELECT_MAX_MS = 600;
 constexpr uint32_t SHUTDOWN_HOLD_MS = 3000;
 constexpr uint32_t BACK_HOLD_MS = 1500;
-// With nothing to go back to, holding BTN4 mutes or unmutes all sound.
+// Holding BTN4 mutes or unmutes all sound: after this long with nothing to go
+// back to, and after the longer one where letting go from the shorter back-hold
+// goes back instead.
 constexpr uint32_t MUTE_HOLD_MS = 1200;
+constexpr uint32_t MUTE_LONG_HOLD_MS = 3000;
 
 int16_t tileX(uint8_t index) {
   return TILE_LEFT + (index % 3) * (TILE_WIDTH + TILE_GAP);
@@ -415,7 +418,7 @@ bool showGameMenu(TFT_eSPI& display, bool canGoBack, bool gamesOnly) {
     if (holding != Button::None) {
       const uint32_t held = millis() - pressedAt;
       const uint32_t needed = holding == Button::Button3 ? SHUTDOWN_HOLD_MS
-                              : canGoBack                ? BACK_HOLD_MS
+                              : canGoBack                ? MUTE_LONG_HOLD_MS
                                                          : MUTE_HOLD_MS;
       if (readButton() != holding) {  // let go
         const bool tap = held < SELECT_MAX_MS;
@@ -432,10 +435,16 @@ bool showGameMenu(TFT_eSPI& display, bool canGoBack, bool gamesOnly) {
           loadSuperFlashyMenuArt(menuArt);
           bindSuperFlashyArt(menuArt);
           drawMenu(display, selectedIndex, assets, canGoBack);
+        } else if (canGoBack && holding == Button::Button4 &&
+                   held >= BACK_HOLD_MS) {
+          waitForButtonRelease();  // let go after the back-hold: go back
+          assets.release();
+          menuArt.release();
+          return false;
         }
         holding = Button::None;
-      } else if (held >= needed && holding == Button::Button4 && !canGoBack) {
-        toggleMute(display);  // held BTN4 with nowhere to go back to
+      } else if (held >= needed && holding == Button::Button4) {
+        toggleMute(display);  // held BTN4 the whole way
         waitForButtonRelease();
         showingBar = false;
         drawMenu(display, selectedIndex, assets, canGoBack);

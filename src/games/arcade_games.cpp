@@ -2893,7 +2893,8 @@ void runFlashyGolf(TFT_eSPI& display) {
       int8_t into = -1;
       for (uint8_t i = 0; i < 2; ++i) {
         if (holes[i].active && ball.x > holes[i].x + 4 &&
-            ball.x < holes[i].x + 28 && ball.y > holes[i].y + 5) {
+            ball.x < holes[i].x + 28 && ball.y > holes[i].y + 5 &&
+            ball.y < holes[i].y + 16) {  // in the cup, not under it
           into = i;
         }
       }

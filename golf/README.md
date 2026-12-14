@@ -17,13 +17,13 @@ build up; new holes start 24 rows tall.
 |---|---|
 | `.` | sky |
 | `X` | grass |
-| `H` | dirt |
+| `H` | dirt: background, the egg passes through it |
 | `Y` | sand (yellow grass): flaps off it go up half as high |
 | `D` | dark green grass: flaps off it go only sideways, with no lift |
 | `=` | wood |
 | `B` | brick |
 | `C` | cloud |
-| `h` | dirt background: looks like dirt, but the egg passes through (for rooms and caves in dirt) |
+| `h` | the same as `H` (kept so older levels still load) |
 | `W` | white background (decoration the egg passes through) |
 | `/` `\` | 45 degree ramp, rising or falling to the right |
 | `a` `b` | gentle ramp rising to the right: `a` then `b` side by side (the same row) rise one tile |

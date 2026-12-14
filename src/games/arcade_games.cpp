@@ -719,10 +719,11 @@ struct GolfGrid {
   void clear(int16_t col, int16_t row) { cells[row * columns + col] = '.'; }
 };
 
-// Grass (dark too), dirt, bricks, clouds, sand and wood hold things up.
+// Grass (dark too), bricks, clouds, sand and wood hold things up.
 bool golfSolid(char tile) {
-  return tile == 'X' || tile == 'H' || tile == 'B' || tile == 'C' ||
-         tile == 'Y' || tile == '=' || tile == 'D';
+  // Dirt (H) is background: the egg passes through it.
+  return tile == 'X' || tile == 'B' || tile == 'C' || tile == 'Y' ||
+         tile == '=' || tile == 'D';
 }
 
 enum : uint8_t { GOLF_GORILLA, GOLF_RED_GORILLA, GOLF_FROG };

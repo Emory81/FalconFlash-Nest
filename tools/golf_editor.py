@@ -39,10 +39,9 @@ PORTAL_RGB = [(60, 160, 255), (255, 150, 40), (70, 210, 90), (230, 70, 200),
               (240, 240, 240)]
 
 PALETTE = [
-    ("Terrain", [("X", "Grass"), ("H", "Dirt"), ("Y", "Sand (yellow grass)"),
+    ("Terrain", [("X", "Grass"), ("H", "Dirt (background)"), ("Y", "Sand (yellow grass)"),
                  ("D", "Dark grass (no lift)"),
                  ("=", "Wood"), ("B", "Brick (breaks)"), ("C", "Cloud"),
-                 ("h", "Dirt background (not solid)"),
                  ("W", "White background"), ("~", "Water (kills)"),
                  (".", "Eraser (air)")]),
     ("Ramps", [("/", "45 degrees, rising"), ("\\", "45 degrees, falling"),
@@ -655,7 +654,7 @@ class Editor:
 
         # keys pick a block; pressing again swaps between two, as 1 does for
         # grass and sand
-        for key, choices in (("1", ("X", "Y")), ("2", ("H", "h")), ("3", ("=",)),
+        for key, choices in (("1", ("X", "Y")), ("2", ("H",)), ("3", ("=",)),
                              ("4", ("B",)), ("5", ("C",)), ("6", ("W",)),
                              ("7", ("~",)), ("r", ("/", "\\")), ("d", ("D",)),
                              ("s", ("S",)), ("h", ("F", "Q")),

@@ -25,7 +25,7 @@ RAMPS = {"/": (16, 1, False), "\\": (16, 1, True),
          "m": (16, 2, True), "n": (32, 2, True)}
 ARROWS = "RLUV"  # right, left, up, down: stop the egg on one face only
 SYMBOLS = ".XHhBCYDSFQGgf=W~" + ARROWS + "".join(RAMPS) + PORTALS
-SOLID = "XHBCYD="  # what things stand on
+SOLID = "XBCYD="  # what things stand on (dirt, H, is background)
 ENEMIES = "Ggf"
 MAX_ENEMIES = 24
 
@@ -84,7 +84,7 @@ def warnings(rows):
     for y, row in enumerate(rows):
         for x, symbol in enumerate(row):
             if symbol in "FQ" and not any(
-                    r[x] in SOLID for r in rows[y + 1:]):
+                    r[x] in SOLID + "H" for r in rows[y + 1:]):
                 found.append(f"the hole at column {x + 1}, row {y + 1} has "
                              "nothing under it")
             if symbol not in ENEMIES:

@@ -252,7 +252,7 @@ def portal_facing(at, x, y):
     return (air(x + 1, y) - air(x - 1, y), air(x, y + 1) - air(x, y - 1))
 
 
-def portal_backing(at, x, y):
+def portal_backing(at, x, y, kinds="WHX=YDC"):
     """The block a portal sits in front of, or None: the kind (grass, dirt,
     white background, wood or cloud) that more of its four neighbours are than
     open air, or that is on two opposite sides. The first of equals in
@@ -260,7 +260,7 @@ def portal_backing(at, x, y):
     around = [at(x - 1, y), at(x + 1, y), at(x, y - 1), at(x, y + 1)]
     air = sum(c in "." or c in "SGgf" or c in golf.PORTALS for c in around)
     best, most = None, 0
-    for want in "WHX=YDC":
+    for want in kinds:
         count = around.count(want)
         opposite = ((around[0] == want and around[1] == want)
                     or (around[2] == want and around[3] == want))
@@ -273,8 +273,8 @@ def make_look(grid):
     """look(x, y): what a cell is to the tiles around it. X grass, Y sand,
     C cloud, H dirt, W white background, B brick, = wood, None for open sky.
     A hole looks like dark grass or sand if it touches some (beside it
-    or under it; dark wins), and like grass if not. A portal looks like the
-    block behind it, if it has one. Follows golfLook() in the game."""
+    or under it; dark wins), and like grass if not. A portal looks like the block behind it, if it has one; the start, a
+    gorilla or a frog only like dirt. Follows golfLook() in the game."""
     width, rows = len(grid[0]), len(grid)
 
     def at(x, y):
@@ -284,6 +284,8 @@ def make_look(grid):
         ch = at(x, y)
         if ch in golf.PORTALS:
             return portal_backing(at, x, y)
+        if ch in "SGgf":  # these only sit in front of dirt
+            return portal_backing(at, x, y, "H")
         if ch in "FQ":
             left = x - 1 if at(x - 1, y) == ch else x
             around = (at(left - 1, y), at(left + 2, y), at(left, y + 1),
@@ -331,71 +333,78 @@ def tile_keys(grid):
                     grassy_arrows.add((x, y))
                     changed = True
 
+    def key_of(kind, x, y):
+        if kind in ("X", "Y", "D", "C"):
+            edges = ""
+            if kind != "C":
+                if look(x, y - 1) in ("H", "=", "B") + tuple(golf.ARROWS):
+                    edges += "t"
+                if not grassy(x, y + 1):
+                    edges += "b"
+                if not grassy(x - 1, y):
+                    edges += "l"
+                if not grassy(x + 1, y):
+                    edges += "r"
+            joins = "".join(side for side, c, r in (
+                ("u", x, y - 1), ("d", x, y + 1), ("l", x - 1, y),
+                ("r", x + 1, y)) if look(c, r) == kind)
+            # grass also joins a ramp that fills the side it touches
+            via_ramp = ""
+            if kind == "X":
+                for side, c, r, face in (("l", x - 1, y, "r"),
+                                         ("r", x + 1, y, "l"),
+                                         ("u", x, y - 1, "d")):
+                    if face in ramp_edges(at(c, r)):
+                        via_ramp += side
+                edges = "".join(e for e in edges if e not in via_ramp)
+            joins += "".join(j for j in via_ramp if j not in joins)
+            base = {"X": "grass", "Y": "yellow", "D": "dark",
+                    "C": "cloud"}[kind]
+            return ("grass", base, edges, joins)
+        elif kind in ("H", "W"):
+            # the art counts rows upward, so up is +1
+            sides = tuple((dx, -dy) for dy in (-1, 0, 1)
+                          for dx in (-1, 0, 1)
+                          if (dx or dy) and sky(x + dx, y + dy))
+            return ("dirt", "dirt" if kind == "H" else "cloudbg",
+                          kind == "H" and grassy(x, y - 1), sides)
+        elif kind == "B":
+            return ("box",)
+        elif kind in golf.RAMPS:
+            # where its fill reaches a whole side touching grass, they join
+            full = ramp_edges(kind)
+            joins = "".join(j for j, c, r in (("l", x - 1, y),
+                                              ("r", x + 1, y),
+                                              ("d", x, y + 1))
+                            if j in full and look(c, r) == "X")
+            up, down = at(x, y - 1), look(x, y + 1)
+            return ("ramp", kind, joins,
+                          up if up in golf.RAMPS else "",
+                          down if down == "X" or down in golf.RAMPS else "")
+        elif kind in golf.ARROWS:
+            return ("tile", ("grassy" if (x, y) in grassy_arrows
+                                   else "arrow") + ARROW_ART[kind])
+        elif kind == "~":
+            return ("water", look(x, y - 1) != "~")
+        else:
+            vertical = runs_vertical(x, y)
+
+            def joins(c, r):
+                return look(c, r) == "=" and runs_vertical(c, r) == vertical
+            light = joins(x - 1, y) if vertical else joins(x, y - 1)
+            dark = joins(x + 1, y) if vertical else joins(x, y + 1)
+            return ("wood", vertical, light, dark, None, x, y)
+
     for y in range(rows):
         for x in range(width):
             kind = look(x, y)
             if kind is None:
                 continue
-            if kind in ("X", "Y", "D", "C"):
-                edges = ""
-                if kind != "C":
-                    if look(x, y - 1) in ("H", "=", "B") + tuple(golf.ARROWS):
-                        edges += "t"
-                    if not grassy(x, y + 1):
-                        edges += "b"
-                    if not grassy(x - 1, y):
-                        edges += "l"
-                    if not grassy(x + 1, y):
-                        edges += "r"
-                joins = "".join(side for side, c, r in (
-                    ("u", x, y - 1), ("d", x, y + 1), ("l", x - 1, y),
-                    ("r", x + 1, y)) if look(c, r) == kind)
-                # grass also joins a ramp that fills the side it touches
-                via_ramp = ""
-                if kind == "X":
-                    for side, c, r, face in (("l", x - 1, y, "r"),
-                                             ("r", x + 1, y, "l"),
-                                             ("u", x, y - 1, "d")):
-                        if face in ramp_edges(at(c, r)):
-                            via_ramp += side
-                    edges = "".join(e for e in edges if e not in via_ramp)
-                joins += "".join(j for j in via_ramp if j not in joins)
-                base = {"X": "grass", "Y": "yellow", "D": "dark",
-                        "C": "cloud"}[kind]
-                keys[x, y] = ("grass", base, edges, joins)
-            elif kind in ("H", "W"):
-                # the art counts rows upward, so up is +1
-                sides = tuple((dx, -dy) for dy in (-1, 0, 1)
-                              for dx in (-1, 0, 1)
-                              if (dx or dy) and sky(x + dx, y + dy))
-                keys[x, y] = ("dirt", "dirt" if kind == "H" else "cloudbg",
-                              kind == "H" and grassy(x, y - 1), sides)
-            elif kind == "B":
-                keys[x, y] = ("box",)
-            elif kind in golf.RAMPS:
-                # where its fill reaches a whole side touching grass, they join
-                full = ramp_edges(kind)
-                joins = "".join(j for j, c, r in (("l", x - 1, y),
-                                                  ("r", x + 1, y),
-                                                  ("d", x, y + 1))
-                                if j in full and look(c, r) == "X")
-                up, down = at(x, y - 1), look(x, y + 1)
-                keys[x, y] = ("ramp", kind, joins,
-                              up if up in golf.RAMPS else "",
-                              down if down == "X" or down in golf.RAMPS else "")
-            elif kind in golf.ARROWS:
-                keys[x, y] = ("tile", ("grassy" if (x, y) in grassy_arrows
-                                       else "arrow") + ARROW_ART[kind])
-            elif kind == "~":
-                keys[x, y] = ("water", look(x, y - 1) != "~")
-            else:
-                vertical = runs_vertical(x, y)
-
-                def joins(c, r):
-                    return look(c, r) == "=" and runs_vertical(c, r) == vertical
-                light = joins(x - 1, y) if vertical else joins(x, y - 1)
-                dark = joins(x + 1, y) if vertical else joins(x, y + 1)
-                keys[x, y] = ("wood", vertical, light, dark, None, x, y)
+            key = key_of(kind, x, y)
+            if kind in golf.RAMPS:  # the block behind it, if surrounded by one
+                back = portal_backing(at, x, y, "H")
+                key += (key_of(back, x, y) if back else None,)
+            keys[x, y] = key
     return keys
 
 
@@ -427,6 +436,9 @@ class Renderer:
         self.base.paste(self.sky.crop((x, y, x + TILE, y + TILE)), (x, y))
         if key is None:
             return
+        self._draw(x, y, key)
+
+    def _draw(self, x, y, key):
         art = self.art
         if key[0] == "dirt":
             self.base.alpha_composite(art.dirt(*key[1:]), (x, y))
@@ -437,7 +449,9 @@ class Renderer:
         elif key[0] == "tile":
             self.base.alpha_composite(art.tiles[key[1]], (x, y))
         elif key[0] == "ramp":
-            self.base.alpha_composite(art.ramp(*key[1:]), (x, y))
+            if key[-1] is not None:
+                self._draw(x, y, key[-1])
+            self.base.alpha_composite(art.ramp(*key[1:-1]), (x, y))
         elif key[0] == "water":
             self.base.alpha_composite(art.water(key[1]), (x, y))
         else:

@@ -703,6 +703,11 @@ struct GolfGrid {
   char* cells;
   uint16_t columns;
   uint8_t rows;  // from the top; the last is the bottom of the map
+  char* back;    // the block behind a ramp, or 0 (a cell for each of cells)
+  char backing(int16_t col, int16_t row) const {
+    if (col < 0 || col >= columns || row < 0 || row >= rows) return 0;
+    return back[row * columns + col];
+  }
   char at(int16_t col, int16_t row) const {
     if (col < 0 || col >= columns || row < 0 || row >= rows) return '.';
     return cells[row * columns + col];
@@ -1280,8 +1285,8 @@ void golfWoodArt(const GolfGrid& g, int16_t col, int16_t row, uint16_t* out) {
 
 // One map cell with its top left at (x, y) on the screen.
 void drawGolfTile(TFT_eSPI& d, const GolfGrid& g, int16_t col, int16_t row,
-                  int16_t x, int16_t y) {
-  const char look = golfLook(g, col, row);
+                  int16_t x, int16_t y, char as = 0) {
+  const char look = as != 0 ? as : golfLook(g, col, row);
   if (look == 0) return;
   GolfSlope slope;
   float arrowX, arrowY;
@@ -1364,6 +1369,10 @@ void drawGolfTile(TFT_eSPI& d, const GolfGrid& g, int16_t col, int16_t row,
   } else if (golfSlope(look, slope)) {
     // A ramp is grass below its slope, with a black edge along it.
     if (sfbGrass == nullptr) return;
+    // The block behind it, where the ramp leaves the tile open.
+    if (g.backing(col, row) != 0) {
+      drawGolfTile(d, g, col, row, x, y, g.backing(col, row));
+    }
     // Where its fill reaches the whole side that touches a grass block, the
     // two join up.
     const uint8_t full = golfRampEdges(look);
@@ -2607,8 +2616,8 @@ void runFlashyGolf(TFT_eSPI& display) {
   uint8_t portalCount = 0;
   bool secretExit = false;  // it went into the secret hole
   // The map is copied, as bricks break; the gorillas and frogs are lifted out.
-  std::unique_ptr<char[]> cells(new char[GOLF_MAX_CELLS]);
-  GolfGrid grid = {cells.get(), 0, 0};
+  std::unique_ptr<char[]> cells(new char[GOLF_MAX_CELLS * 2]);
+  GolfGrid grid = {cells.get(), 0, 0, cells.get() + GOLF_MAX_CELLS};
   GolfFoe foes[GOLF_MAX_FOES] = {};
   float camera = 0;
   float lift = 0;  // the world y at the top of the screen: below 0 above the map
@@ -2623,6 +2632,7 @@ void runFlashyGolf(TFT_eSPI& display) {
     const GolfLevel& level = GOLF_LEVELS[chosen];
     grid.columns = level.columns;
     grid.rows = level.height;
+    memset(grid.back, 0, grid.columns * grid.rows);
     holes[0].active = holes[1].active = false;
     portalCount = 0;
     secretExit = false;
@@ -2673,11 +2683,17 @@ void runFlashyGolf(TFT_eSPI& display) {
     }
     // A portal sits in front of the blocks around it: the kind (grass, dirt,
     // white background, wood or cloud) that more of its four neighbours are than
-    // open air, or that is on two opposite sides. It is drawn, not solid.
+    // open air, or that is on two opposite sides. The start, a gorilla, a frog
+    // or a ramp does the same with dirt only. It is drawn, not solid.
     for (int16_t row = 0; row < level.height; ++row) {
       for (int16_t col = 0; col < level.columns; ++col) {
         const char tile = level.rows[row][col];
-        if (tile < '1' || tile > '9') continue;
+        GolfSlope ramp;
+        const bool isRamp = golfSlope(tile, ramp);
+        if (!(tile >= '1' && tile <= '9') && tile != 'S' && tile != 'G' &&
+            tile != 'g' && tile != 'f' && !isRamp) {
+          continue;
+        }
         const int nearC[4] = {col - 1, col + 1, col, col};
         const int nearR[4] = {row, row, row - 1, row + 1};
         char kind[4];
@@ -2705,7 +2721,9 @@ void runFlashyGolf(TFT_eSPI& display) {
         }
         char best = 0;
         int most = 0;
-        for (const char want : "WHX=YDC") {  // the first of equals wins
+        // A portal takes any block; the rest only dirt, when it is all around.
+        const bool portal = tile >= '1' && tile <= '9';
+        for (const char want : portal ? "WHX=YDC" : "H") {  // first of equals
           if (want == 0) continue;
           int count = 0;
           for (uint8_t i = 0; i < 4; ++i) count += kind[i] == want;
@@ -2716,7 +2734,9 @@ void runFlashyGolf(TFT_eSPI& display) {
             most = count;
           }
         }
-        if (best != 0) {
+        if (best != 0 && isRamp) {
+          grid.back[row * level.columns + col] = best;
+        } else if (best != 0) {
           grid.cells[row * level.columns + col] =
               static_cast<char>(best | 0x80);
         }

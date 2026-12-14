@@ -1,4 +1,4 @@
-#include "games/flashy_run.h"
+#include "games/falcon_run.h"
 
 #include <Arduino.h>
 #include <Preferences.h>
@@ -326,7 +326,7 @@ bool stepRunner(Runner& me, const run::Level& level, float speed,
 }
 }  // namespace
 
-void runFlashyRun(TFT_eSPI& display) {
+void runFalconRun(TFT_eSPI& display) {
   waitForButtonRelease();
   audioBegin();
 
@@ -468,7 +468,7 @@ void runFlashyRun(TFT_eSPI& display) {
   waitForButtonRelease();
 }
 
-void drawFlashyRunIcon(TFT_eSPI& d, int16_t x, int16_t y) {
+void drawFalconRunIcon(TFT_eSPI& d, int16_t x, int16_t y) {
   const int16_t left = x + 8;
   d.fillRect(left, y, 80, 58, TFT_BLACK);
   // The four walls of the tunnel, running to a square far off.

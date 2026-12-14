@@ -8,7 +8,7 @@
 #include "game_assets.h"
 #include "games/arcade_games.h"
 #include "games/flappy_bird.h"
-#include "games/flashy_run.h"
+#include "games/falcon_run.h"
 #include "games/gallery.h"
 #include "games/guitar_hero.h"
 #include "input/button_input.h"
@@ -29,15 +29,15 @@ constexpr int16_t TILE_TOP = 36;
 // Rows of three. The screen shows two rows and scrolls to the others.
 constexpr const char* GAME_NAMES[] = {
     "Flappy Falcon", "Flashy Birds", "Flashy Golf",
-    "Tic Tac Toe",   "Rock Paper",   "Flashy Dash",
-    "Brick Breaker", "Guitar Hero",  "Pong",
-    "Checkers",      "Chess",
-    "Flashy Run",    "Gallery"};
+    "Falcon Run",    "Flashy Dash",  "Tic Tac Toe",
+    "Rock Paper",    "Brick Breaker", "Guitar Hero",
+    "Pong",          "Checkers",     "Chess",
+    "Gallery"};
 constexpr uint8_t GAME_COUNT = sizeof(GAME_NAMES) / sizeof(GAME_NAMES[0]);
 constexpr uint8_t VISIBLE_ROWS = 2;
 
 // BTN2 switches modes. Two-player mode lists only the games that have it.
-constexpr uint8_t TWO_PLAYER_GAMES[] = {3, 4, 8, 9, 10};
+constexpr uint8_t TWO_PLAYER_GAMES[] = {5, 6, 9, 10, 11};
 bool twoPlayer = false;
 
 uint8_t listedCount() {
@@ -100,31 +100,31 @@ void drawGameIcon(TFT_eSPI& display, uint8_t index, const FlappyAssets& assets,
       drawFlashyGolfIcon(display, x, y);
       break;
     case 3:
-      drawTicTacToeIcon(display, x, y);
+      drawFalconRunIcon(display, x, y);
       break;
     case 4:
-      drawRockPaperScissorsIcon(display, x, y);
-      break;
-    case 5:
       drawRunnerThumbnail(display, assets.birdOpen.pixels(), x + 8, y);
       break;
+    case 5:
+      drawTicTacToeIcon(display, x, y);
+      break;
     case 6:
-      drawBrickBreakerIcon(display, x, y);
+      drawRockPaperScissorsIcon(display, x, y);
       break;
     case 7:
-      drawGuitarIcon(display, x, y);
+      drawBrickBreakerIcon(display, x, y);
       break;
     case 8:
-      drawPongIcon(display, x, y);
+      drawGuitarIcon(display, x, y);
       break;
     case 9:
-      drawCheckersIcon(display, x, y);
+      drawPongIcon(display, x, y);
       break;
     case 10:
-      drawChessIcon(display, x, y);
+      drawCheckersIcon(display, x, y);
       break;
     case 11:
-      drawFlashyRunIcon(display, x, y);
+      drawChessIcon(display, x, y);
       break;
     case 12:  // its picture is 72 x 40: centered in the tile
       drawGalleryIcon(display, x + 10, y + 7);
@@ -216,7 +216,7 @@ void drawTile(TFT_eSPI& display, uint8_t slot, bool selected,
   display.setTextSize(1);
   display.setTextColor(TFT_WHITE, MENU_TILE);
   display.setTextDatum(BC_DATUM);
-  if (index == 4) {  // too long for one line
+  if (index == 6) {  // too long for one line
     display.drawString(GAME_NAMES[index], x + TILE_WIDTH / 2,
                        y + TILE_HEIGHT - 15);
     display.drawString("Scissors", x + TILE_WIDTH / 2, y + TILE_HEIGHT - 5);
@@ -330,31 +330,31 @@ void launchSelectedGame(TFT_eSPI& display, uint8_t selectedIndex) {
       runFlashyGolf(display);
       break;
     case 3:
-      runTicTacToe(display, twoPlayer);
+      runFalconRun(display);
       break;
     case 4:
-      runRockPaperScissors(display, twoPlayer);
-      break;
-    case 5:
       runRunner(display);
       break;
+    case 5:
+      runTicTacToe(display, twoPlayer);
+      break;
     case 6:
-      runBrickBreaker(display);
+      runRockPaperScissors(display, twoPlayer);
       break;
     case 7:
-      runGuitarHero(display);
+      runBrickBreaker(display);
       break;
     case 8:
-      runPong(display, twoPlayer);
+      runGuitarHero(display);
       break;
     case 9:
-      runCheckers(display, twoPlayer);
+      runPong(display, twoPlayer);
       break;
     case 10:
-      runChess(display, twoPlayer);
+      runCheckers(display, twoPlayer);
       break;
     case 11:
-      runFlashyRun(display);
+      runChess(display, twoPlayer);
       break;
     case 12:
       runGallery(display);

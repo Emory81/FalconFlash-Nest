@@ -2,7 +2,7 @@
 
 #include <stdint.h>
 
-// The tunnel of Flashy Run, with no drawing or hardware in it.
+// The tunnel of Falcon Run, with no drawing or hardware in it.
 //
 // The tunnel is square, four walls of five tiles each. Its 20 tiles across are
 // numbered as one ring: 0-4 the floor (left to right), 5-9 the right wall,

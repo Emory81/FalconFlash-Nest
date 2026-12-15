@@ -583,7 +583,7 @@ constexpr float GOLF_R = 7.0f;
 constexpr int16_t GOLF_ART_W = 20;
 constexpr float GOLF_GRAVITY = 0.26f;
 constexpr float GOLF_MAX_FALL = 7.0f;
-constexpr float GOLF_WATERFALL_PULL = 0.9f;  // extra downward acceleration a frame in a waterfall
+constexpr float GOLF_WATERFALL_PULL = 1.1f;  // extra downward acceleration a frame in a waterfall
 constexpr float GOLF_MAX_RISE = 4.8f;
 constexpr float GOLF_MAX_SPEED = 6.0f;
 constexpr float GOLF_DRAG = 0.995f;      // sideways, each frame in the air
@@ -943,18 +943,22 @@ bool golfRams(const GolfBall& b, float rx, float ry, float rw, float rh) {
 
 // Push the egg out of one solid rectangle, bouncing it. True if it is now
 // being held up by it. Soft ones (sand) take the bounce out of a fall.
-bool golfBounceOff(GolfBall& b, float nx, float ny, float push, bool soft) {
+// On a ramp it rolls instead: a bigger knock is still a roll, and the egg keeps
+// its speed along the slope.
+bool golfBounceOff(GolfBall& b, float nx, float ny, float push, bool soft,
+                   bool ramp = false) {
   b.x += nx * push;
   b.y += ny * push;
   if (ny < -0.7f && b.vy >= 0) b.thrust = 0;
   const float vn = b.vx * nx + b.vy * ny;
   if (vn >= 0) return ny < -0.7f;
   const float tx = b.vx - vn * nx, ty = b.vy - vn * ny;
-  if (-vn > 1.2f) {  // a bounce
+  if (-vn > (ramp ? 3.0f : 1.2f)) {  // a bounce
     // The ground deadens a fall much more than a wall turns the egg back.
     const float spring = ny < -0.7f ? (soft ? 0.0f : 0.28f) : 0.45f;
-    b.vx = tx * 0.92f - spring * vn * nx;
-    b.vy = ty * 0.92f - spring * vn * ny;
+    const float keep = ramp ? 0.99f : 0.92f;
+    b.vx = tx * keep - spring * vn * nx;
+    b.vy = ty * keep - spring * vn * ny;
   } else {  // rolling: golfFrame slows it, once a frame
     b.vx = tx;
     b.vy = ty;
@@ -1002,7 +1006,10 @@ bool golfSlope(char t, GolfSlope& s) {
 
 // Push the egg out of a ramp tile whose top left is (tx, ty), and let it slide
 // down. True if the ramp is holding it up (even a steep one does, if it can).
-bool golfHitRamp(GolfBall& b, float tx, float ty, const GolfSlope& s) {
+// closed: bits 1 left, 2 right and 4 below are set where the next tile is solid
+// or another ramp, so the egg does not catch on the seam between them.
+bool golfHitRamp(GolfBall& b, float tx, float ty, const GolfSlope& s,
+                 uint8_t closed) {
   const float len = sqrtf(1 + s.m * s.m);
   const float faceX = (s.mirror ? s.m : -s.m) / len, faceY = -1 / len;
   const auto side = [&](float x, float y) {  // 0 or more: under the surface
@@ -1041,6 +1048,12 @@ bool golfHitRamp(GolfBall& b, float tx, float ty, const GolfSlope& s) {
     if ((ex * py - ey * px) * area < 0) inside = false;
     const float edge2 = ex * ex + ey * ey;
     if (edge2 < 0.0001f) continue;
+    // Only the slope itself, and the sides that face open air, push the egg.
+    if (fabsf(ex) < 0.001f) {
+      if ((vx[i] < tx + 8 ? closed & 1 : closed & 2) != 0) continue;
+    } else if (fabsf(ey) < 0.001f) {
+      if (vy[i] < ty + 8 || (closed & 4) != 0) continue;
+    }
     const float along = constrain((px * ex + py * ey) / edge2, 0.0f, 1.0f);
     const float dx = px - along * ex, dy = py - along * ey;
     if (dx * dx + dy * dy < nearest2) {
@@ -1063,7 +1076,7 @@ bool golfHitRamp(GolfBall& b, float tx, float ty, const GolfSlope& s) {
     }
     push = GOLF_R - d;
   }
-  golfBounceOff(b, nx, ny, push, false);
+  golfBounceOff(b, nx, ny, push, false, true);
   return ny < -0.4f;
 }
 
@@ -1157,7 +1170,15 @@ bool golfFrame(GolfBall& b, GolfGrid& grid, const GolfHole* holes,
         } else if (golfArrowFace(tile, faceX, faceY)) {
           grounded |= golfHitOneWay(b, tx, ty, faceX, faceY);
         } else if (golfSlope(tile, slope)) {
-          const bool held = golfHitRamp(b, tx, ty, slope);
+          const auto shut = [&grid](int16_t cc, int16_t rr) {
+            GolfSlope other;
+            const char t = grid.at(cc, rr);
+            return golfSolid(t) || golfSlope(t, other);
+          };
+          const uint8_t closed = (shut(c - 1, r) ? 1 : 0) |
+                                 (shut(c + 1, r) ? 2 : 0) |
+                                 (shut(c, r + 1) ? 4 : 0);
+          const bool held = golfHitRamp(b, tx, ty, slope, closed);
           grounded |= held;
           ramped |= held;
         } else if (golfSolid(tile)) {

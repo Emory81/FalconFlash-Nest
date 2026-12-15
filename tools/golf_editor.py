@@ -40,9 +40,9 @@ PORTAL_RGB = [(60, 160, 255), (255, 150, 40), (70, 210, 90), (230, 70, 200),
 
 PALETTE = [
     ("Terrain", [("X", "Grass"), ("H", "Dirt (background)"), ("Y", "Sand (yellow grass)"),
-                 ("D", "Dark grass (no lift)"),
+                 ("D", "Dark grass (no lift)"), ("I", "Ice (very slippery)"),
                  ("=", "Wood"), ("B", "Brick (breaks)"), ("C", "Cloud"),
-                 ("W", "White background"), ("~", "Water (kills)"),
+                 ("W", "White background"), ("~", "Water (kills)"), ("w", "Waterfall (drags down)"),
                  (".", "Eraser (air)")]),
     ("Ramps", [("/", "45 degrees, rising"), ("\\", "45 degrees, falling"),
                ("a", "Gentle rising, low half"),
@@ -128,6 +128,7 @@ class Art(birds.Art):
         # dark green grass: the grass, darker (the game scales it by 7/16)
         self.tiles["dark"] = birds.shaded(self.tiles["grass"],
                                           lambda x, y: 7 / 16)
+        self.tiles["ice"] = load("IceTile.png")
         self.golf_sprites = {
             "S": load("GolfEggUp.png", GOLF_ART), "G": load("Gorilla.png"),
             "g": load("RedGorilla.png"), "f": load("GlowFrog.png")}
@@ -147,6 +148,16 @@ class Art(birds.Art):
             draw.rectangle((0, 0, TILE - 1, 1), fill=(150, 210, 255, 255))
             for px in range(0, TILE, 8):
                 draw.rectangle((px, 2, px + 1, 2), fill=(150, 210, 255, 255))
+        return image
+
+    def waterfall(self, top):
+        """A waterfall: pale streaks falling, foam on its top tile."""
+        image = Image.new("RGBA", (TILE, TILE), (70, 150, 235, 255))
+        draw = ImageDraw.Draw(image)
+        for px, off in ((1, 2), (5, 9), (9, 5), (13, 12)):
+            draw.rectangle((px, off, px, min(off + 5, TILE - 1)), fill=(190, 230, 255, 255))
+        if top:
+            draw.rectangle((0, 0, TILE - 1, 1), fill=(235, 245, 255, 255))
         return image
 
     def hole(self, secret):
@@ -277,7 +288,7 @@ def portal_facing(at, x, y):
     return (air(x + 1, y) - air(x - 1, y), air(x, y + 1) - air(x, y - 1))
 
 
-def portal_backing(at, x, y, kinds="WHX=YDC"):
+def portal_backing(at, x, y, kinds="WHX=YDCI"):
     """The block a portal sits in front of, or None: the kind (grass, dirt,
     white background, wood or cloud) that more of its four neighbours are than
     open air, or that is on two opposite sides. The first of equals in
@@ -313,7 +324,7 @@ def make_look(grid):
         if ch in golf.PORTALS:
             return portal_backing(at, x, y)
         if ch in "SGgf":  # these only sit in front of dirt or white
-            return portal_backing(at, x, y, "WH")
+            return portal_backing(at, x, y, "WHw")
         if ch in "FQ":
             left = x - 1 if at(x - 1, y) == ch else x
             around = (at(left - 1, y), at(left + 2, y), at(left, y + 1),
@@ -321,7 +332,7 @@ def make_look(grid):
             return "D" if "D" in around else "Y" if "Y" in around else "X"
         if ch == "h":  # dirt background looks like dirt
             return "H"
-        return ch if (ch in "XYDCHWB=~" or ch in golf.RAMPS
+        return ch if (ch in "XYDICHWB=~w" or ch in golf.RAMPS
                       or ch in golf.ARROWS) else None
 
     return at, look
@@ -337,7 +348,7 @@ def tile_keys(grid):
         return 0 <= x < width and 0 <= y < rows and look(x, y) is None
 
     def grassy(x, y):
-        return look(x, y) in ("X", "Y", "D")
+        return look(x, y) in ("X", "Y", "D", "I")
 
     def runs_vertical(x, y):
         def run(dx, dy):
@@ -357,14 +368,14 @@ def tile_keys(grid):
             for x in range(width):
                 if (x, y) in grassy_arrows or at(x, y) not in golf.ARROWS:
                     continue
-                if any(look(c, r) in ("X", "Y", "D") or (c, r) in grassy_arrows
+                if any(look(c, r) in ("X", "Y", "D", "I") or (c, r) in grassy_arrows
                        for c, r in ((x - 1, y), (x + 1, y), (x, y - 1),
                                     (x, y + 1))):
                     grassy_arrows.add((x, y))
                     changed = True
 
     def key_of(kind, x, y):
-        if kind in ("X", "Y", "D", "C"):
+        if kind in ("X", "Y", "D", "I", "C"):
             edges = ""
             if kind != "C":
                 if look(x, y - 1) in ("H", "=", "B") + tuple(golf.ARROWS):
@@ -389,7 +400,7 @@ def tile_keys(grid):
                 edges = "".join(e for e in edges if e not in via_ramp)
             joins += "".join(j for j in via_ramp if j not in joins)
             base = {"X": "grass", "Y": "yellow", "D": "dark",
-                    "C": "cloud"}[kind]
+                    "I": "ice", "C": "cloud"}[kind]
             return ("grass", base, edges, joins)
         elif kind in ("H", "W"):
             # the art counts rows upward, so up is +1
@@ -416,6 +427,8 @@ def tile_keys(grid):
                                    else "arrow") + ARROW_ART[kind])
         elif kind == "~":
             return ("water", look(x, y - 1) != "~")
+        elif kind == "w":
+            return ("waterfall", look(x, y - 1) != "w")
         else:
             vertical = runs_vertical(x, y)
 
@@ -432,7 +445,7 @@ def tile_keys(grid):
                 continue
             key = key_of(kind, x, y)
             if kind in golf.RAMPS:  # the block behind it, if surrounded by one
-                back = portal_backing(at, x, y, "WH")
+                back = portal_backing(at, x, y, "WHw")
                 key += (key_of(back, x, y) if back else None,)
             keys[x, y] = key
     return keys
@@ -484,6 +497,8 @@ class Renderer:
             self.base.alpha_composite(art.ramp(*key[1:-1]), (x, y))
         elif key[0] == "water":
             self.base.alpha_composite(art.water(key[1]), (x, y))
+        elif key[0] == "waterfall":
+            self.base.alpha_composite(art.waterfall(key[1]), (x, y))
         else:
             tile = art.joined(key[1], key[3]) if key[3] else art.tiles[key[1]]
             self.base.alpha_composite(tile, (x, y))
@@ -634,7 +649,7 @@ class Editor:
     def icon(self, ch):
         image = Image.new("RGBA", (TILE, TILE), (0, 0, 0, 0))
         art = self.art
-        keys = {"X": "grass", "H": "dirt", "h": "dirt", "Y": "yellow", "D": "dark", "C": "cloud",
+        keys = {"X": "grass", "H": "dirt", "h": "dirt", "Y": "yellow", "D": "dark", "I": "ice", "C": "cloud",
                 "W": "cloudbg"}
         if ch in keys:
             image = art.tiles[keys[ch]]
@@ -644,6 +659,8 @@ class Editor:
             image = art.wood_tile(False, False, False, None)
         elif ch == "~":
             image = art.water(True)
+        elif ch == "w":
+            image = art.waterfall(True)
         elif ch in golf.RAMPS:
             image = art.ramp(ch)
         elif ch in golf.ARROWS:
@@ -691,7 +708,7 @@ class Editor:
         # grass and sand
         for key, choices in (("1", ("X", "Y")), ("2", ("H",)), ("3", ("=",)),
                              ("4", ("B",)), ("5", ("C",)), ("6", ("W",)),
-                             ("7", ("~",)), ("r", ("/", "\\")), ("d", ("D",)),
+                             ("7", ("~", "w")), ("r", ("/", "\\")), ("d", ("D",)), ("i", ("I",)),
                              ("s", ("S",)), ("h", ("F", "Q")),
                              ("g", ("G", "g")), ("f", ("f",))):
             shortcut(key, lambda c=choices: self.choose(*c))

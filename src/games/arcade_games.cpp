@@ -14,6 +14,7 @@
 #include "game_assets.h"
 #include "games/checkers_rules.h"
 #include "games/chess_rules.h"
+#include "golf_ice_tile.h"
 #include "golf_levels.h"
 #include "input/button_input.h"
 #include "super_flashy_art.h"
@@ -582,6 +583,7 @@ constexpr float GOLF_R = 7.0f;
 constexpr int16_t GOLF_ART_W = 20;
 constexpr float GOLF_GRAVITY = 0.26f;
 constexpr float GOLF_MAX_FALL = 7.0f;
+constexpr float GOLF_WATERFALL_SPEED = 3.5f;  // how fast a waterfall drags the egg down
 constexpr float GOLF_MAX_RISE = 4.8f;
 constexpr float GOLF_MAX_SPEED = 6.0f;
 constexpr float GOLF_DRAG = 0.995f;      // sideways, each frame in the air
@@ -605,6 +607,7 @@ constexpr uint16_t GOLF_SILVER = 0xC618;
 // Sand is yellow grass: solid, but soft, and a flap off it goes up only half
 // as fast. Dark green grass is soft too, and a flap off it only goes sideways.
 constexpr float GOLF_SAND_DRAG = 0.94f;
+constexpr float GOLF_ICE_DRAG = 0.9995f;  // ice: it hardly slows at all
 // A brick breaks when the egg runs into it faster than this, and what is left
 // of its speed after each one.
 constexpr float GOLF_BRICK_SPEED = 0.7f;
@@ -628,9 +631,11 @@ struct GolfBall {
   int8_t side;     // -1 or 1, the way that flap went
   bool sand;       // it was held up by sand last frame
   bool dark;       // it was held up by dark grass last frame
+  bool ice;        // it was held up by ice last frame
   bool flat;       // the last flap was off dark grass: no lift
   bool weak;       // the last flap was off sand: half the lift
   bool drowned;    // its middle is in water
+  bool falling;    // it touches a waterfall
   bool ramp;       // it was held up by a ramp last frame
   uint8_t broke;   // bricks broken this frame
   bool bounced;    // knocked by a gorilla or frog this frame
@@ -779,7 +784,7 @@ struct GolfGrid {
 bool golfSolid(char tile) {
   // Dirt (H) is background: the egg passes through it.
   return tile == 'X' || tile == 'B' || tile == 'C' || tile == 'Y' ||
-         tile == '=' || tile == 'D';
+         tile == '=' || tile == 'D' || tile == 'I';
 }
 
 enum : uint8_t { GOLF_GORILLA, GOLF_RED_GORILLA, GOLF_FROG };
@@ -1097,17 +1102,19 @@ bool golfFrame(GolfBall& b, GolfGrid& grid, const GolfHole* holes,
   bool sandy = false;
   bool ramped = false;
   bool darky = false;
+  bool icy = false;
   GolfSlope slope;
   float faceX = 0, faceY = 0;
   b.broke = 0;
   b.bounced = false;
   b.drowned = false;
+  b.falling = false;
   if (b.thrust > 0) {
     --b.thrust;
     if (!b.flat) b.vy -= GOLF_THRUST_UP * (b.weak ? 0.5f : 1.0f);
     b.vx += b.side * GOLF_THRUST_ACROSS;
   }
-  b.vx = constrain(b.vx * GOLF_DRAG, -GOLF_MAX_SPEED, GOLF_MAX_SPEED);
+  b.vx = constrain(b.vx * (b.ice ? GOLF_ICE_DRAG : GOLF_DRAG), -GOLF_MAX_SPEED, GOLF_MAX_SPEED);
   b.vy = constrain(b.vy + GOLF_GRAVITY, -GOLF_MAX_RISE, GOLF_MAX_FALL);
   for (uint8_t step = 0; step < GOLF_STEPS; ++step) {
     b.x += b.vx / GOLF_STEPS;
@@ -1123,6 +1130,20 @@ bool golfFrame(GolfBall& b, GolfGrid& grid, const GolfHole* holes,
     const int16_t col = static_cast<int16_t>(b.x) / GOLF_TILE;
     const int16_t row = static_cast<int16_t>(floorf(b.y / GOLF_TILE));
     if (grid.at(col, row) == '~') b.drowned = true;  // water, not solid
+    // A waterfall drags down any egg that touches it (not solid either), even
+    // one behind a ramp.
+    const auto fall = [&grid](int16_t c, int16_t r) {
+      return grid.at(c, r) == 'w' || grid.backing(c, r) == 'w';
+    };
+    if (fall(static_cast<int16_t>(b.x - GOLF_R) / GOLF_TILE, row) ||
+        fall(static_cast<int16_t>(b.x + GOLF_R) / GOLF_TILE, row) ||
+        fall(col, static_cast<int16_t>(floorf((b.y - GOLF_R) / GOLF_TILE))) ||
+        fall(col, static_cast<int16_t>(floorf((b.y + GOLF_R) / GOLF_TILE))) ||
+        fall(col, row)) {
+      b.falling = true;
+      b.vy += (GOLF_WATERFALL_SPEED - b.vy) * 0.35f;  // pulled down, flaps and all
+      b.vx *= 0.9f;
+    }
     for (int16_t r = row - 1; r <= row + 1; ++r) {
       for (int16_t c = col - 1; c <= col + 1; ++c) {
         const char tile = grid.at(c, r);
@@ -1145,6 +1166,7 @@ bool golfFrame(GolfBall& b, GolfGrid& grid, const GolfHole* holes,
           grounded |= held;
           if (tile == 'Y' && held) sandy = true;
           if (tile == 'D' && held) darky = true;
+          if (tile == 'I' && held) icy = true;
         }
       }
     }
@@ -1162,8 +1184,11 @@ bool golfFrame(GolfBall& b, GolfGrid& grid, const GolfHole* holes,
   }
   b.sand = sandy;
   b.dark = darky;
+  b.ice = icy;
   b.ramp = ramped;
-  if (grounded) b.vx *= sandy ? GOLF_SAND_DRAG : GOLF_ROLL_DRAG;
+  if (grounded) {
+    b.vx *= sandy ? GOLF_SAND_DRAG : icy ? GOLF_ICE_DRAG : GOLF_ROLL_DRAG;
+  }
   return grounded;
 }
 
@@ -1201,14 +1226,16 @@ char golfLook(const GolfGrid& g, int16_t col, int16_t row) {
   GolfSlope slope;
   float fx, fy;
   if (t == 'h') return 'H';  // dirt background: looks like dirt, not solid
-  return t == 'X' || t == 'Y' || t == 'D' || t == 'C' || t == 'H' ||
-                 t == 'W' || t == 'B' || t == '=' || t == '~' ||
+  return t == 'X' || t == 'Y' || t == 'D' || t == 'I' || t == 'C' || t == 'H' ||
+                 t == 'W' || t == 'B' || t == '=' || t == '~' || t == 'w' ||
                  golfSlope(t, slope) || golfArrowFace(t, fx, fy)
              ? t
              : 0;
 }
 
-bool golfGrassy(char look) { return look == 'X' || look == 'Y' || look == 'D'; }
+bool golfGrassy(char look) {
+  return look == 'X' || look == 'Y' || look == 'D' || look == 'I';
+}
 
 bool golfSky(const GolfGrid& g, int16_t col, int16_t row) {
   if (col < 0 || col >= g.columns || row < 0 || row >= g.rows) return false;
@@ -1351,8 +1378,8 @@ void drawGolfTile(TFT_eSPI& d, const GolfGrid& g, int16_t col, int16_t row,
   float arrowX, arrowY;
   uint16_t buffer[16 * 16];
   uint16_t dark[16 * 16];
-  if (look == 'X' || look == 'Y' || look == 'D' || look == 'C') {
-    const uint16_t* art = look == 'X' || look == 'D' ? sfbGrass
+  if (look == 'X' || look == 'Y' || look == 'D' || look == 'I' || look == 'C') {
+    const uint16_t* art = look == 'X' || look == 'D' || look == 'I' ? sfbGrass
                           : look == 'Y'              ? sfbYellowGrass
                                                      : sfbCloud;
     if (art == nullptr) return;
@@ -1367,6 +1394,7 @@ void drawGolfTile(TFT_eSPI& d, const GolfGrid& g, int16_t col, int16_t row,
       }
       art = dark;
     }
+    if (look == 'I') art = GOLF_ICE_TILE;  // its own picture
     const uint8_t joins =
         (golfLook(g, col, row - 1) == look ? GOLF_JOIN_UP : 0) |
         (golfLook(g, col, row + 1) == look ? GOLF_JOIN_DOWN : 0) |
@@ -1475,6 +1503,17 @@ void drawGolfTile(TFT_eSPI& d, const GolfGrid& g, int16_t col, int16_t row,
         if (color != SFB_TRANSPARENT) d.drawPixel(x + px, y + py, color);
       }
     }
+  } else if (look == 'w') {
+    // Waterfall: pale streaks running down, foam where it starts.
+    d.fillRect(x, y, 16, 16, d.color565(70, 150, 235));
+    const uint16_t streak = d.color565(190, 230, 255);
+    const uint32_t phase = millis() / 40;
+    for (int16_t px = 1; px < 16; px += 4) {
+      const int16_t shift = static_cast<int16_t>((phase * (1 + (px >> 2)) + px * 5) % 16);
+      d.fillRect(x + px, y + shift, 1, 6, streak);
+      if (shift > 10) d.fillRect(x + px, y, 1, shift - 10, streak);
+    }
+    if (golfLook(g, col, row - 1) != 'w') d.fillRect(x, y, 16, 2, d.color565(235, 245, 255));
   } else if (look == '~') {
     // Water: its top tile has a rippling light edge.
     d.fillRect(x, y, 16, 16, d.color565(40, 110, 220));
@@ -2780,7 +2819,7 @@ void runFlashyGolf(TFT_eSPI& display) {
           char c = in ? level.rows[nearR[i]][nearC[i]] : 'B';
           if (c == 'h') c = 'H';  // dirt background counts as dirt
           // 0 is open air; anything else that is not a backing is neutral
-          kind[i] = strchr("XYDHW=C", c) != nullptr ? c
+          kind[i] = strchr("XYDIHWw=C", c) != nullptr ? c
                     : (c == '.' || c == 'S' || c == 'G' || c == 'g' ||
                        c == 'f' || (c >= '1' && c <= '9' && c != tile))
                         ? 0
@@ -2801,7 +2840,7 @@ void runFlashyGolf(TFT_eSPI& display) {
         int most = 0;
         // A portal takes any block; the rest only dirt or white background.
         const bool portal = tile >= '1' && tile <= '9';
-        const char* wanted = portal ? "WHX=YDC" : "WH";
+        const char* wanted = portal ? "WHX=YDCI" : "WHw";
         for (const char* w = wanted; *w != 0; ++w) {  // first of equals
           const char want = *w;
           if (want == 0) continue;

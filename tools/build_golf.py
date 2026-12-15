@@ -24,8 +24,8 @@ RAMPS = {"/": (16, 1, False), "\\": (16, 1, True),
          "j": (16, 2, False), "k": (32, 2, False),
          "m": (16, 2, True), "n": (32, 2, True)}
 ARROWS = "RLUV"  # right, left, up, down: stop the egg on one face only
-SYMBOLS = ".XHhBCYDSFQGgf=W~" + ARROWS + "".join(RAMPS) + PORTALS
-SOLID = "XBCYD="  # what things stand on (dirt, H, is background)
+SYMBOLS = ".XHhBCYDISFQGgf=W~w" + ARROWS + "".join(RAMPS) + PORTALS
+SOLID = "XBCYDI="  # what things stand on (dirt, H, is background)
 ENEMIES = "Ggf"
 MAX_ENEMIES = 24
 

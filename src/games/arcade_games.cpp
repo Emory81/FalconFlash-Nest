@@ -583,7 +583,7 @@ constexpr float GOLF_R = 7.0f;
 constexpr int16_t GOLF_ART_W = 20;
 constexpr float GOLF_GRAVITY = 0.26f;
 constexpr float GOLF_MAX_FALL = 7.0f;
-constexpr float GOLF_WATERFALL_SPEED = 3.5f;  // how fast a waterfall drags the egg down
+constexpr float GOLF_WATERFALL_PULL = 0.9f;  // extra downward acceleration a frame in a waterfall
 constexpr float GOLF_MAX_RISE = 4.8f;
 constexpr float GOLF_MAX_SPEED = 6.0f;
 constexpr float GOLF_DRAG = 0.995f;      // sideways, each frame in the air
@@ -1141,8 +1141,8 @@ bool golfFrame(GolfBall& b, GolfGrid& grid, const GolfHole* holes,
         fall(col, static_cast<int16_t>(floorf((b.y + GOLF_R) / GOLF_TILE))) ||
         fall(col, row)) {
       b.falling = true;
-      b.vy += (GOLF_WATERFALL_SPEED - b.vy) * 0.35f;  // pulled down, flaps and all
-      b.vx *= 0.9f;
+      // Only the fall changes: a steady extra pull down, sideways is left alone.
+      b.vy = min(b.vy + GOLF_WATERFALL_PULL / GOLF_STEPS, GOLF_MAX_FALL);
     }
     for (int16_t r = row - 1; r <= row + 1; ++r) {
       for (int16_t c = col - 1; c <= col + 1; ++c) {

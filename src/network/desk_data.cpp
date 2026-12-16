@@ -34,7 +34,7 @@ constexpr uint32_t WEATHER_RETRY_MS = 30UL * 1000UL;
 constexpr uint32_t STOCKS_REFRESH_MS = 60UL * 1000UL;
 constexpr uint32_t MEALS_RETRY_MS = 5UL * 60UL * 1000UL;
 constexpr uint32_t HEADLINES_REFRESH_MS = 15UL * 60UL * 1000UL;
-constexpr uint32_t SPOTIFY_REFRESH_MS = 4UL * 1000UL;
+constexpr uint32_t SPOTIFY_REFRESH_MS = DESK_SPOTIFY_POLL_MS;
 constexpr uint32_t HTTP_TIMEOUT_MS = 8000;
 constexpr size_t SPOTIFY_ART_MAX_BYTES = 64 * 64 * 2;
 bool clockStarted = false;
@@ -486,6 +486,12 @@ bool jsonFlagIsTrue(const String& json, const char* key) {
   return value == "true" || value == "1";
 }
 
+bool spotifyTrackEnded(const DeskSpotify& spotify) {
+  return spotify.track.length() > 0 && spotify.durationMs > 0 &&
+         !spotify.isPlaying &&
+         spotify.progressMs >= spotify.durationMs;
+}
+
 bool fetchSpotify(DeskSpotify& spotify) {
   String response;
   int httpStatus = 0;
@@ -548,6 +554,7 @@ bool fetchSpotify(DeskSpotify& spotify) {
   next.artists = extractJsonScalar(response, "artists");
   next.album = extractJsonScalar(response, "album");
   next.fetchedAt = millis() == 0 ? 1 : millis();
+  const bool priorEnded = spotifyTrackEnded(spotify);
 
   // Same song but a missing/garbled timing field: keep the last known values
   // so the progress bar does not blink out for a poll.
@@ -556,15 +563,23 @@ bool fetchSpotify(DeskSpotify& spotify) {
       next.durationMs = spotify.durationMs;
     }
     if (progressRaw.length() == 0) {
-      uint32_t estimate = spotify.progressMs;
-      if (spotify.isPlaying && spotify.fetchedAt > 0) {
-        estimate += millis() - spotify.fetchedAt;
+      if (next.isPlaying && priorEnded) {
+        next.progressMs = 0;
+      } else {
+        uint32_t estimate = spotify.progressMs;
+        if (spotify.isPlaying && spotify.fetchedAt > 0) {
+          estimate += millis() - spotify.fetchedAt;
+        }
+        next.progressMs = estimate;
       }
-      next.progressMs = estimate;
     }
   }
   if (next.track.length() > 0 || next.isPlaying || next.album.length() > 0) {
     next.linked = true;
+  }
+  if (next.track.length() > 0 && next.track != spotify.track && next.isPlaying &&
+      priorEnded && progressRaw.length() == 0) {
+    next.progressMs = 0;
   }
 
   // Between-track API gaps often return an empty item for a poll or two while
@@ -582,8 +597,16 @@ bool fetchSpotify(DeskSpotify& spotify) {
       next.durationMs = spotify.durationMs;
     }
     if (next.progressMs == 0 && next.isPlaying) {
-      next.progressMs = spotify.progressMs;
+      // Do not copy a locally-ended full bar while the next song is starting.
+      if (!priorEnded && spotify.isPlaying) {
+        next.progressMs = spotify.progressMs;
+      }
     }
+  }
+
+  if (next.isPlaying && priorEnded && next.durationMs > 0 &&
+      next.progressMs >= next.durationMs && progressRaw.length() == 0) {
+    next.progressMs = 0;
   }
 
   // Only clear when the API reports idle with no track — never wipe a still-

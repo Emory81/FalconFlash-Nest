@@ -73,6 +73,7 @@ bool markFinishedSpotifyTrack(DeskSpotify& spotify) {
   }
   spotify.isPlaying = false;
   spotify.progressMs = spotify.durationMs;
+  spotify.fetchedAt = millis() == 0 ? 1 : millis();
   return true;
 }
 
@@ -672,6 +673,7 @@ bool runDeskMode(TFT_eSPI& display) {
   DeskData data;
   initDeskClock();
   refreshDeskData(data, true);
+  uint32_t nextSpotifyStatusAt = millis() + DESK_SPOTIFY_POLL_MS;
   TFT_eSprite frame(&display);
   frame.setColorDepth(8);
   // Allocate the 76.8 KB 8-bit frame buffer only during a full page draw and
@@ -694,6 +696,9 @@ bool runDeskMode(TFT_eSPI& display) {
   bool lastSpotifyPlaying = false;
   bool lastSpotifyLinked = false;
   bool lastSpotifyValid = false;
+  uint32_t lastSpotifyDurationMs = 0;
+  uint32_t lastSpotifyProgressMs = 0;
+  uint32_t lastSpotifyDataFetchedAt = 0;
   const uint16_t* lastDrawnArt = nullptr;
   char lastTimeText[16] = "";
   char lastDateText[24] = "";
@@ -752,6 +757,7 @@ bool runDeskMode(TFT_eSPI& display) {
       drawLoading(display);
       startDeviceWiFi();
       loadDeskSpotifyLogo(spotifyLogo);
+      nextSpotifyStatusAt = millis() + DESK_SPOTIFY_POLL_MS;
       pageDirty = true;
       spotifyArtDirty = true;
       lastSpotifyFillW = -1;
@@ -777,14 +783,15 @@ bool runDeskMode(TFT_eSPI& display) {
 
     // All polling happens here on the main loop, one HTTP request per pass.
     if (markFinishedSpotifyTrack(data.spotify)) {
-      // Song ended locally: pull the next one right away.
+      // Song ended locally: pull the next track on the next pass.
+      lastSpotifyFillW = -1;
+      nextSpotifyStatusAt = millis();
+    }
+    if (millis() >= nextSpotifyStatusAt) {
+      nextSpotifyStatusAt = millis() + DESK_SPOTIFY_POLL_MS;
       data.spotifyFetchedAt = 0;
     }
     refreshDeskData(data);
-
-    if (markFinishedSpotifyTrack(data.spotify)) {
-      data.spotifyFetchedAt = 0;
-    }
     if (data.spotify.track != lastSpotifyTrack ||
         data.spotify.artists != lastSpotifyArtists ||
         data.spotify.isPlaying != lastSpotifyPlaying ||
@@ -796,6 +803,14 @@ bool runDeskMode(TFT_eSPI& display) {
       lastSpotifyPlaying = data.spotify.isPlaying;
       lastSpotifyLinked = data.spotify.linked;
       lastSpotifyValid = data.spotify.valid;
+    }
+    if (data.spotify.durationMs != lastSpotifyDurationMs ||
+        data.spotify.progressMs != lastSpotifyProgressMs ||
+        data.spotify.fetchedAt != lastSpotifyDataFetchedAt) {
+      lastSpotifyFillW = -1;
+      lastSpotifyDurationMs = data.spotify.durationMs;
+      lastSpotifyProgressMs = data.spotify.progressMs;
+      lastSpotifyDataFetchedAt = data.spotify.fetchedAt;
     }
     const uint16_t* desiredArt =
         spotifyHasCover(data.spotify)

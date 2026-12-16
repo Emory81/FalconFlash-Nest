@@ -59,6 +59,8 @@ struct DeskSpotify {
 
 constexpr uint8_t DESK_STOCK_COUNT = 4;
 constexpr uint8_t DESK_HEADLINE_COUNT = 4;
+// Now-playing poll interval while Desk Mode is active.
+constexpr uint32_t DESK_SPOTIFY_POLL_MS = 4UL * 1000UL;
 
 struct DeskData {
   DeskWeather weather;

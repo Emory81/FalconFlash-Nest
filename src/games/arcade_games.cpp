@@ -2151,7 +2151,15 @@ void runRockPaperScissors(TFT_eSPI& display, bool twoPlayer) {
   // Loaded first: the picture needs a large block of memory.
   bool night = true;
   FlappyAssets assets;
-  loadFlappyAssets(assets, night);
+  if (!loadFlappyBackdrop(assets, night)) {
+    display.fillScreen(TFT_BLACK);
+    display.setTextDatum(MC_DATUM);
+    display.setTextColor(TFT_WHITE, TFT_BLACK);
+    display.drawString("Game art unavailable", display.width() / 2,
+                       display.height() / 2);
+    delay(1200);
+    return;
+  }
   // BTN3 is a sign here. A whole-screen buffer does not fit beside the
   // picture, so it is drawn in strips of 48 rows.
   Session session(display, Button::Button4, 48);
@@ -2447,8 +2455,8 @@ void runRunner(TFT_eSPI& display) {
   FlappyAssets assets;
   SuperFlashyAssets sprites;
   const auto loadArt = [&]() {
-    return loadFlappyAssets(assets, false, false) &&
-           loadSuperFlashyAssets(sprites);
+    return loadFlappyRunnerBirdSprites(assets) &&
+           loadSuperFlashyRunnerAssets(sprites);
   };
   if (!loadArt()) {
     session.releaseBuffer();
@@ -2708,10 +2716,11 @@ void runFlashyGolf(TFT_eSPI& display) {
   // The frame buffer comes before the pictures, as in Runner.
   Session session(display);
   SuperFlashyAssets sprites;
-  if (!loadSuperFlashyAssets(sprites)) {
+  const auto loadArt = [&]() { return loadSuperFlashyGolfAssets(sprites); };
+  if (!loadArt()) {
     session.releaseBuffer();
     sprites.release();
-    if (!loadSuperFlashyAssets(sprites)) {
+    if (!loadArt()) {
       display.fillScreen(TFT_BLACK);
       display.setTextDatum(MC_DATUM);
       display.setTextColor(TFT_WHITE, TFT_BLACK);
@@ -2722,8 +2731,12 @@ void runFlashyGolf(TFT_eSPI& display) {
     }
     session.reserveBuffer();
   }
-  // Keep the cloudy sky. Dropping it left the course on a flat color.
-  if (!session.fullBuffer()) session.reserveBuffer();
+  // Keep the cloudy sky when there is room; otherwise drawSuperFlashySky
+  // falls back to a flat fill while strips still run.
+  if (!session.fullBuffer()) {
+    sprites.sky.release();
+    session.reserveBuffer();
+  }
   bindSuperFlashyArt(sprites);
 
   uint16_t best[GOLF_COUNT];

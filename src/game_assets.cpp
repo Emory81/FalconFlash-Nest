@@ -982,6 +982,116 @@ bool loadSuperFlashyAssets(SuperFlashyAssets& assets, bool withSky) {
   return ok;
 }
 
+bool loadFlappyBackdrop(FlappyAssets& assets, bool night) {
+  assets.release();
+  const ManifestEntries owned = makeEntries();
+  ManifestEntry* const entries = owned.get();
+  if (entries == nullptr) return false;
+  size_t count = 0;
+  if (!loadManifestEntries(entries, count)) return false;
+  return loadOneImage(night ? "flappy/background_night.rgb332"
+                            : "flappy/background_day.rgb332",
+                      "rgb332", 320, 240, assets.background, entries, count);
+}
+
+bool loadFlappyRunnerBirdSprites(FlappyAssets& assets) {
+  assets.release();
+  const ManifestEntries owned = makeEntries();
+  ManifestEntry* const entries = owned.get();
+  if (entries == nullptr) return false;
+  size_t count = 0;
+  if (!loadManifestEntries(entries, count)) return false;
+  const auto load = [&](const char* path, GameAssetImage& image) {
+    return loadOneImage(path, "rgb565", 48, 48, image, entries, count);
+  };
+  return load("flappy/bird_closed.rgb565", assets.birdClosed) &&
+         load("flappy/bird_back.rgb565", assets.birdBack) &&
+         load("flappy/bird_transition.rgb565", assets.birdTransition) &&
+         load("flappy/bird_open.rgb565", assets.birdOpen);
+}
+
+bool loadSuperFlashyRunnerAssets(SuperFlashyAssets& assets, bool withSky) {
+  assets.release();
+  const ManifestEntries owned = makeEntries();
+  ManifestEntry* const entries = owned.get();
+  if (entries == nullptr) return false;
+  size_t count = 0;
+  if (!loadManifestEntries(entries, count)) return false;
+  const auto load = [&](const char* path, const char* format,
+                        GameAssetImage& image, uint16_t w = 0,
+                        uint16_t h = 0) {
+    return loadOneImage(path, format, w, h, image, entries, count);
+  };
+  bool ok =
+      load("super/grass.rgb565", "rgb565", assets.grass) &&
+      load("super/dirt.rgb565", "rgb565", assets.dirt) &&
+      load("super/walk0.rgb565", "rgb565", assets.walk[0]) &&
+      load("super/walk1.rgb565", "rgb565", assets.walk[1]) &&
+      load("super/walk2.rgb565", "rgb565", assets.walk[2]) &&
+      load("super/walk3.rgb565", "rgb565", assets.walk[3]) &&
+      load("super/walk4.rgb565", "rgb565", assets.walk[4]) &&
+      load("super/walk5.rgb565", "rgb565", assets.walk[5]) &&
+      load("super/walk6.rgb565", "rgb565", assets.walk[6]) &&
+      load("super/walk7.rgb565", "rgb565", assets.walk[7]) &&
+      load("super/duck.rgb565", "rgb565", assets.duck) &&
+      load("super/gorilla.rgb565", "rgb565", assets.gorilla) &&
+      load("super/red_gorilla.rgb565", "rgb565", assets.redGorilla) &&
+      load("super/mage.rgb565", "rgb565", assets.mage) &&
+      load("super/mage_fire.rgb565", "rgb565", assets.mageFire) &&
+      load("super/mage_blast.rgb565", "rgb565", assets.mageBlast) &&
+      load("super/mage_ring.rgb565", "rgb565", assets.mageRing) &&
+      load("super/frog.rgb565", "rgb565", assets.frog) &&
+      load("super/frog_leaping.rgb565", "rgb565", assets.frogLeaping);
+  if (ok && withSky) {
+    ok = load("super/sky.rle", "rle332", assets.sky);
+  }
+  if (!ok) assets.release();
+  return ok;
+}
+
+bool loadSuperFlashyGolfAssets(SuperFlashyAssets& assets, bool withSky) {
+  assets.release();
+  const ManifestEntries owned = makeEntries();
+  ManifestEntry* const entries = owned.get();
+  if (entries == nullptr) return false;
+  size_t count = 0;
+  if (!loadManifestEntries(entries, count)) return false;
+
+  const auto load = [&](const char* path, const char* format,
+                        GameAssetImage& image) {
+    return loadOneImage(path, format, 0, 0, image, entries, count);
+  };
+  bool ok =
+      load("super/grass.rgb565", "rgb565", assets.grass) &&
+      load("super/yellow_grass.rgb565", "rgb565", assets.yellowGrass) &&
+      load("super/cloud.rgb565", "rgb565", assets.cloud) &&
+      load("super/dirt.rgb565", "rgb565", assets.dirt) &&
+      load("super/dirt_shadow.rgb565", "rgb565", assets.dirtShadow) &&
+      load("super/cloud_background.rgb565", "rgb565", assets.cloudBackground) &&
+      load("super/box.rgb565", "rgb565", assets.box) &&
+      load("super/arrow_right.rgb565", "rgb565", assets.arrowRight) &&
+      load("super/arrow_left.rgb565", "rgb565", assets.arrowLeft) &&
+      load("super/arrow_up.rgb565", "rgb565", assets.arrowUp) &&
+      load("super/arrow_down.rgb565", "rgb565", assets.arrowDown) &&
+      load("super/grassy_arrow_right.rgb565", "rgb565", assets.grassyArrowRight) &&
+      load("super/grassy_arrow_left.rgb565", "rgb565", assets.grassyArrowLeft) &&
+      load("super/grassy_arrow_up.rgb565", "rgb565", assets.grassyArrowUp) &&
+      load("super/grassy_arrow_down.rgb565", "rgb565", assets.grassyArrowDown) &&
+      load("super/wood.rgb565", "rgb565", assets.wood) &&
+      load("super/gorilla.rgb565", "rgb565", assets.gorilla) &&
+      load("super/red_gorilla.rgb565", "rgb565", assets.redGorilla) &&
+      load("super/frog.rgb565", "rgb565", assets.frog) &&
+      load("super/frog_puffed.rgb565", "rgb565", assets.frogPuffed) &&
+      load("super/frog_leaping.rgb565", "rgb565", assets.frogLeaping) &&
+      load("golf/egg_up.rgb565", "rgb565", assets.golfEggUp) &&
+      load("golf/egg_down.rgb565", "rgb565", assets.golfEggDown);
+  if (ok && withSky) {
+    ok = load("super/sky.rle", "rle332", assets.sky);
+  }
+  if (!ok) assets.release();
+  return ok;
+}
+
 namespace {
 void setArt(const GameAssetImage& image, const uint16_t*& pixels,
             uint16_t& width, uint16_t& height) {
@@ -1285,6 +1395,12 @@ void bindSuperFlashyArt(const SuperFlashyAssets& assets) {
       sfbSkyRuns = assets.sky.data + 6 + height * 2;
     }
   }
+}
+
+void releaseGameHeapForPlay() {
+  prepareGameAssetsForOrderRequest();
+  static const SuperFlashyAssets empty{};
+  bindSuperFlashyArt(empty);
 }
 
 bool loadSuperFlashyMenuArt(SuperFlashyAssets& assets) {

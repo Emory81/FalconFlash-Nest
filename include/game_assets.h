@@ -114,6 +114,10 @@ void startGameAssetMemoryPreload();
 // order submission has the Wi-Fi/TLS connection and heap to itself.
 void prepareGameAssetsForOrderRequest();
 
+// Drop preload RAM and clear global art pointers after a game exits (or before
+// one starts) so nothing keeps stale sprite addresses or large decoded blocks.
+void releaseGameHeapForPlay();
+
 // Temporarily suspend background asset tasks so bit-banged DAC audio is not
 // distorted by Wi-Fi downloads or decode work on the other core.
 void quietGameAssetBackgroundForAudio();
@@ -128,6 +132,10 @@ bool ensureGameAssets(TFT_eSPI& display);
 
 bool loadFlappyAssets(FlappyAssets& assets, bool night = false,
                       bool withBackground = true);
+// Day/night sky only (Rock Paper Scissors backdrop).
+bool loadFlappyBackdrop(FlappyAssets& assets, bool night);
+// Falcon sprites only, for Flashy Dash beside a strip buffer.
+bool loadFlappyRunnerBirdSprites(FlappyAssets& assets);
 // One cached file. width and height of 0 accept the manifest's size.
 // The boot screen's logo, from file storage. False if it has not been
 // downloaded yet.
@@ -137,6 +145,10 @@ bool loadGameAssetImage(const char* path, const char* format,
 // Swap only the background of loaded assets, reusing its memory.
 bool switchFlappyBackground(FlappyAssets& assets, bool night);
 bool loadSuperFlashyAssets(SuperFlashyAssets& assets, bool withSky = true);
+// Flashy Golf only needs a subset of the Super Flashy art pack.
+bool loadSuperFlashyGolfAssets(SuperFlashyAssets& assets, bool withSky = true);
+// Flashy Dash runner obstacles and ground art only.
+bool loadSuperFlashyRunnerAssets(SuperFlashyAssets& assets, bool withSky = true);
 // Sky plus the few sprites the game-menu tiles draw.
 bool loadSuperFlashyMenuArt(SuperFlashyAssets& assets);
 // Point the game sprite names at a loaded set. Empty images become null.

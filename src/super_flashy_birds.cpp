@@ -1153,6 +1153,14 @@ void drawSky(TFT_eSPI& d, int16_t cameraX) {
     d.fillRect(0, 0, d.width(), d.height(), SKY);
     return;
   }
+  if (sfbSkyRuns == nullptr || sfbSkyRows == nullptr) {
+    const uint8_t sky332 = static_cast<uint8_t>(((SKY >> 8) & 0xE0) |
+                                                ((SKY >> 3) & 0x1C) |
+                                                ((SKY >> 1) & 0x03));
+    memset(gFrameBuffer, sky332,
+           static_cast<size_t>(sfbSkyWidth) * static_cast<size_t>(d.height()));
+    return;
+  }
   copySky(gFrameBuffer, (cameraX / 4) % sfbSkyWidth, d.height());
 }
 
@@ -4597,6 +4605,7 @@ struct AreaRoom {
 };
 
 void saveArea(const Gorilla* gorillas) {
+  if (mainArea == nullptr) return;
   memcpy(mainArea->boxes, boxes, sizeof(boxes));
   memcpy(mainArea->eggs, eggs, sizeof(eggs));
   memcpy(mainArea->rats, rats, sizeof(rats));
@@ -4619,6 +4628,7 @@ void saveArea(const Gorilla* gorillas) {
 }
 
 void restoreArea(Gorilla* gorillas) {
+  if (mainArea == nullptr) return;
   memcpy(boxes, mainArea->boxes, sizeof(boxes));
   memcpy(eggs, mainArea->eggs, sizeof(eggs));
   memcpy(rats, mainArea->rats, sizeof(rats));
@@ -4972,34 +4982,52 @@ void runSuperFlashyBirds(TFT_eSPI& display) {
   const AreaRoom areaRoom;
 
   SuperFlashyAssets art;
-  if (!loadSuperFlashyAssets(art)) {
-    frame.deleteSprite();
-    if (!loadSuperFlashyAssets(art)) {
-      display.fillScreen(TFT_BLACK);
-      display.setTextDatum(MC_DATUM);
-      display.setTextColor(TFT_WHITE, TFT_BLACK);
-      display.drawString("Game art unavailable", display.width() / 2,
-                         display.height() / 2);
-      delay(1200);
-      return;
-    }
-  }
-  if (!frame.created()) {
-    frame.setColorDepth(8);
-    frame.createSprite(screenW, screenH);
-  }
   bool fullFrame = frame.created();
+  const auto loadArt = [&](bool withSky) {
+    art.release();
+    return loadSuperFlashyAssets(art, withSky);
+  };
+  if (fullFrame) {
+    if (!loadArt(true)) {
+      frame.deleteSprite();
+      fullFrame = false;
+      if (!loadArt(true) && !loadArt(false)) {
+        display.fillScreen(TFT_BLACK);
+        display.setTextDatum(MC_DATUM);
+        display.setTextColor(TFT_WHITE, TFT_BLACK);
+        display.drawString("Game art unavailable", display.width() / 2,
+                           display.height() / 2);
+        delay(1200);
+        return;
+      }
+    }
+  } else if (!loadArt(true) && !loadArt(false)) {
+    display.fillScreen(TFT_BLACK);
+    display.setTextDatum(MC_DATUM);
+    display.setTextColor(TFT_WHITE, TFT_BLACK);
+    display.drawString("Game art unavailable", display.width() / 2,
+                       display.height() / 2);
+    delay(1200);
+    return;
+  }
   int16_t stripRows = screenH;
   if (!fullFrame) {
     // Wider strips mean fewer passes. 120 rows is half a screen.
     const int16_t choices[] = {120, 80, 48};
-    for (int16_t rows : choices) {
-      frame.setColorDepth(8);
-      frame.createSprite(screenW, rows);
-      if (frame.created()) {
-        stripRows = rows;
-        break;
+    const auto tryStrips = [&]() {
+      for (int16_t rows : choices) {
+        frame.setColorDepth(8);
+        frame.createSprite(screenW, rows);
+        if (frame.created()) {
+          stripRows = rows;
+          return true;
+        }
       }
+      return false;
+    };
+    if (!tryStrips()) {
+      art.sky.release();
+      tryStrips();
     }
   }
   bindSuperFlashyArt(art);

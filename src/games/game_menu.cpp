@@ -372,6 +372,7 @@ bool showGameMenu(TFT_eSPI& display, bool canGoBack, bool gamesOnly) {
   // Files are on flash now. The radio is the largest thing still sitting
   // beside the menu and the games.
   suspendDeviceWiFi();
+  releaseGameHeapForPlay();
 
   FlappyAssets assets;
   SuperFlashyAssets menuArt;
@@ -430,7 +431,10 @@ bool showGameMenu(TFT_eSPI& display, bool canGoBack, bool gamesOnly) {
           waitForButtonRelease();
           assets.release();
           menuArt.release();
+          releaseGameHeapForPlay();
           launchSelectedGame(display, gameAt(selectedIndex));
+          audioEnd();
+          releaseGameHeapForPlay();
           loadMenuAssets(display, assets);
           loadSuperFlashyMenuArt(menuArt);
           bindSuperFlashyArt(menuArt);
@@ -440,6 +444,7 @@ bool showGameMenu(TFT_eSPI& display, bool canGoBack, bool gamesOnly) {
           waitForButtonRelease();  // let go after the back-hold: go back
           assets.release();
           menuArt.release();
+          releaseGameHeapForPlay();
           return false;
         }
         holding = Button::None;
@@ -463,6 +468,7 @@ bool showGameMenu(TFT_eSPI& display, bool canGoBack, bool gamesOnly) {
         waitForButtonRelease();
         assets.release();
         menuArt.release();
+        releaseGameHeapForPlay();
         return off;
       } else if (held >= SELECT_MAX_MS) {
         drawHoldBar(display, showingBar, held, needed);

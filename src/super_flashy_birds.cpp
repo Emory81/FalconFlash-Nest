@@ -56,8 +56,9 @@ constexpr uint16_t BOX_SLOTS = BOX_MAX + LEVEL_MAX_NESTS;
 // The spare slots after those are for eggs a blast makes out of plain bricks.
 constexpr uint16_t SPECIAL_SLOTS = LEVEL_MAX_SPECIALS + BLAST_SPARES;
 constexpr uint8_t FOX_MAX = LEVEL_MAX_FOXES + BLAST_SPARES;
-constexpr uint8_t FROG_MAX = LEVEL_MAX_FROGS;
-constexpr uint8_t MAGE_MAX = LEVEL_MAX_MAGES;
+// Spares for the ones the cosmic owl drops.
+constexpr uint8_t FROG_MAX = LEVEL_MAX_FROGS + 3;
+constexpr uint8_t MAGE_MAX = LEVEL_MAX_MAGES + 2;
 
 const Level* level = &LEVELS[0];
 
@@ -561,16 +562,16 @@ constexpr int16_t BOSS_H = 30;
 constexpr uint8_t BOSS_HITS = 5;
 constexpr uint32_t BOSS_INVULN_MS = 5000;
 constexpr uint32_t BOSS_WATCH_MS = 5000;  // a pocket watch lasts this long here
-constexpr uint8_t BOSS_MAX_MINIONS = 5;  // enemies around at once
+constexpr uint8_t BOSS_MAX_MINIONS = 7;  // enemies around at once
 constexpr uint8_t BOSS_MAX_ITEMS = 3;    // boxes and balls lying about
 // All in ticks of FRAME_MS.
 constexpr uint16_t BOSS_FADE_TICKS = 12;
 constexpr uint16_t BOSS_GONE_TICKS = 18;
-constexpr uint16_t BOSS_ROAM_TICKS = 80;
+constexpr uint16_t BOSS_ROAM_TICKS = 45;
 constexpr uint16_t BOSS_AIM_TICKS = 24;
 constexpr uint16_t BOSS_SWOOP_TICKS = 75;
 constexpr uint16_t BOSS_DAZED_TICKS = 50;
-constexpr uint16_t BOSS_SUMMON_TICKS = 25;
+constexpr uint16_t BOSS_SUMMON_TICKS = 15;
 
 struct Boss {
   bool active;
@@ -4730,13 +4731,16 @@ uint8_t bossMinions(const Gorilla* gorillas) {
   for (uint8_t i = 0; i < MAX_GORILLAS; ++i) count += gorillas[i].alive;
   for (const auto& r : rats) count += r.active;
   for (const auto& f : foxes) count += f.active;
+  for (const auto& f : frogs) count += f.active;
+  for (const auto& m : mages) count += m.active;
   return count;
 }
 
-// Drops the next enemy with its left side at x: a red gorilla, a rat or a fox.
+// Drops the next enemy around x = middle: a red gorilla, a rat, a glow frog, a
+// fox or a MagiCcoon.
 void bossDropEnemy(Gorilla* gorillas, float middle, int16_t screenH) {
   const float bottom = boss.y;
-  const uint8_t which = boss.summons++ % 3;
+  const uint8_t which = boss.summons++ % 5;
   if (which == 0) {
     for (uint8_t i = 0; i < MAX_GORILLAS; ++i) {
       if (gorillas[i].alive) continue;
@@ -4761,10 +4765,28 @@ void bossDropEnemy(Gorilla* gorillas, float middle, int16_t screenH) {
       rats[i] = {true, middle - RAT_W / 2.0f, bottom, 0, true};
       return;
     }
-  } else {
+  } else if (which == 2) {
+    for (auto& f : frogs) {
+      if (f.active) continue;
+      const float x = middle - FROG_W / 2.0f;
+      f = {true, x, bottom, 0, true, false, 0, 0, 0, x, x, 0};
+      return;
+    }
+  } else if (which == 3) {
     for (auto& f : foxes) {
       if (f.active) continue;
       f = {true, middle - FOX_W / 2.0f, bottom, 0, 0, FoxState::Idle, 0, false};
+      return;
+    }
+  } else {
+    for (auto& m : mages) {
+      if (m.active) continue;
+      m = {};
+      m.active = true;
+      m.x = middle - MAGE_W / 2.0f;
+      m.y = bottom;
+      m.state = MageState::FadeIn;
+      m.timer = MAGE_FADE_TICKS;
       return;
     }
   }
@@ -4852,6 +4874,17 @@ void bossDie(Gorilla* gorillas, float fromX) {
     f.active = false;
     knockOff(sfbFox, FOX_W, FOX_H, f.x, f.y, fromX);
   }
+  for (auto& f : frogs) {
+    if (!f.active) continue;
+    f.active = false;
+    knockOff(sfbFrog, FROG_W, FROG_H, f.x, f.y, fromX);
+  }
+  for (auto& m : mages) {
+    if (!m.active) continue;
+    m.active = false;
+    knockOff(sfbMage, MAGE_ART_W, MAGE_ART_H, m.x, m.y, fromX);
+  }
+  for (auto& b : blasts) b.life = 0;  // and any rings still in the air
   boss.eggOut = true;
   boss.eggX = boss.x + (BOSS_W - EGG_SIZE) / 2.0f;
   boss.eggY = boss.y;
@@ -4878,9 +4911,9 @@ void bossHit(Gorilla* gorillas, Status& st, uint32_t now, float fromX) {
 void bossAttack(const Player& p, float left, float right) {
   enum class Attack : uint8_t { Swoop, Dive, Summon, Teleport };
   constexpr Attack ORDER[] = {
-      Attack::Summon,   Attack::Swoop,  Attack::Summon, Attack::Dive,
-      Attack::Teleport, Attack::Summon, Attack::Swoop,  Attack::Summon,
-      Attack::Dive};
+      Attack::Summon, Attack::Swoop,    Attack::Summon, Attack::Dive,
+      Attack::Summon, Attack::Teleport, Attack::Summon, Attack::Swoop,
+      Attack::Summon, Attack::Dive};
   const Attack next = ORDER[boss.attack];
   boss.attack = (boss.attack + 1) % (sizeof(ORDER) / sizeof(ORDER[0]));
   // Swoops and summons start from the side away from the bird.
@@ -5335,16 +5368,15 @@ void drawLevelEnd(TFT_eSPI& d, const Level& main, uint8_t number, bool last,
     drawScaled(d, right - STEP * (golds - i) + 2, y - ROW, 16, 16,
                (got >> i) & 1 ? sfbGoldEgg : dark, false, EGG_SIZE, 1);
   }
-  // Infinity eggs: only the ones collected, never how many there are.
-  if (infinities == 0) {
-    row("Infinity eggs", "--", TFT_WHITE);
-  } else if (infinities <= 6) {
+  // Infinity eggs: only the ones collected, never how many there are. With none
+  // there is no row at all, so nothing hints that the level has any.
+  if (infinities > 0 && infinities <= 6) {
     row("Infinity eggs", "", TFT_WHITE);
     for (uint16_t i = 0; i < infinities; ++i) {
       drawScaled(d, right - STEP * (infinities - i) + 2, y - ROW, 16, 16,
                  sfbInfinityEgg, false, EGG_SIZE, 1);
     }
-  } else {  // too many to line up
+  } else if (infinities > 6) {  // too many to line up
     snprintf(text, sizeof(text), "x%u", infinities);
     row("Infinity eggs", text, TFT_WHITE);
     drawScaled(d, right - d.textWidth(text) - STEP, y - ROW, 16, 16,

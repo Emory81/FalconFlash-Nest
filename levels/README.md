@@ -177,8 +177,8 @@ XXXXXXXXXXXX..XX
 
 The owl flies figure eights, swoops low across the arena (duck under it or jump
 it), shakes and then dives at you, and teleports in above you. Often it drops a
-shower: two or three red gorillas, rats and foxes (at most five around at
-once), two pickups (coins, red, blue or green eggs, pocket watches) and a
+shower: two or three red gorillas, rats, glow frogs, foxes and MagiCcoons
+(at most seven around at once), two pickups (coins, red, blue or green eggs, pocket watches) and a
 tennis ball or cardboard box.
 
 - **Five hits kill it**, each a stomp or a thrown cardboard box or tennis ball.

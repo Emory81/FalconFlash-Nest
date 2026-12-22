@@ -5480,6 +5480,26 @@ int chooseLevel(TFT_eSPI& d) {
   }
 }
 
+// A moment's notice that the bird died, before the level starts over. Running
+// out of lives has the game over banner instead.
+constexpr uint32_t DEATH_SHOW_MS = 900;
+
+void showDeath(TFT_eSPI& d, int lives) {
+  constexpr uint16_t BACK = 0x3000;  // dark red
+  d.fillScreen(BACK);
+  d.setTextFont(1);
+  d.setTextDatum(MC_DATUM);
+  d.setTextSize(3);
+  d.setTextColor(TFT_WHITE, BACK);
+  d.drawString("YOU DIED", d.width() / 2, d.height() / 2 - 16);
+  d.setTextSize(2);
+  d.setTextColor(TFT_YELLOW, BACK);
+  char text[20];
+  snprintf(text, sizeof(text), "Lives left: %d", lives);
+  d.drawString(text, d.width() / 2, d.height() / 2 + 20);
+  delay(DEATH_SHOW_MS);
+}
+
 void respawn(Player& p, int16_t screenH) {
   p = {static_cast<float>(level->startCol * TILE),
        static_cast<float>(spawnY(level->startRow, screenH)),
@@ -6115,6 +6135,12 @@ void runSuperFlashyBirds(TFT_eSPI& display) {
       gameOver = --status.lives <= 0;
       climbing = -1;
       if (!gameOver) {  // try this level again, from the main map
+        showDeath(display, status.lives);
+        // Buttons pressed while it showed are not meant for the next try.
+        readButtonEvent();
+        pendingDirection = Button::None;
+        pendingJump = false;
+        pendingCrouch = false;
         inSublevel = false;
         level = &LEVELS[levelIndex];
         worldH = level->rows * TILE;

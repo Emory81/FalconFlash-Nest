@@ -27,7 +27,7 @@ ARROWS = levels.ARROWS            # "RLUD"
 WOOD = levels.WOOD                # "=x"
 ANGLES = (0, 180, 90, 270)        # counterclockwise, from art pointing right
 BOXES = levels.BOXES
-SPRITE_CHARS = "SNGgFfOICcPThzkA"
+SPRITE_CHARS = "SNGgFfOICcPThzkAQ"
 ZOOMS = (0.5, 0.75, 1, 1.25, 1.5, 2, 2.5, 3, 3.5, 4, 5, 6)  # offered
 ZOOM_MIN, ZOOM_MAX, ZOOM_STEP = 0.25, 8.0, 0.25  # any number typed in between
 UNDO_LIMIT = 200
@@ -48,7 +48,7 @@ PALETTE = [
     ("Characters", [("S", "Player start"), ("N", "Nest (goal)"),
                     ("G", "Gorilla"), ("g", "Red gorilla"), ("F", "Fox"),
                     ("A", "Rat"), ("f", "Glow frog"),
-                    ("w", "MagiCcoon")]),
+                    ("w", "MagiCcoon"), ("Q", "Cosmic owl boss")]),
     ("Collectibles", [("C", "Coin"), ("O", "Golden egg"),
                       ("I", "Infinity egg"), ("c", "Green egg (life)"),
                       ("h", "Red egg (hearts)"), ("z", "Blue egg (speed)"),
@@ -212,6 +212,7 @@ class Art:
             "F": load("Fox.png"), "C": load("Coin.png"),
             "f": load("GlowFrog.png"),
             "w": load("MagiCcoon.png"),
+            "Q": load("CosmicOwlWingsUp.png"),
             "O": load("GoldenEgg.png"), "I": load("InfinityEgg.png"),
             "c": load("GreenEgg.png"), "h": load("RedEgg.png"),
             "z": load("BlueEgg.png"), "A": load("Rat.png"),

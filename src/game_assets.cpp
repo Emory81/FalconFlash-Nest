@@ -703,6 +703,8 @@ void SuperFlashyAssets::release() {
   mageFire.release();
   mageBlast.release();
   mageRing.release();
+  owlUp.release();
+  owlDown.release();
   pocketWatch.release();
   wood.release();
   chain.release();
@@ -974,7 +976,9 @@ bool loadSuperFlashyAssets(SuperFlashyAssets& assets, bool withSky) {
       load("super/chain.rgb565", "rgb565", assets.chain) &&
       load("super/lock.rgb565", "rgb565", assets.lock) &&
       load("super/key.rgb565", "rgb565", assets.key) &&
-      load("super/safe_pit.rgb565", "rgb565", assets.safePit);
+      load("super/safe_pit.rgb565", "rgb565", assets.safePit) &&
+      load("super/cosmic_owl_up.rgb565", "rgb565", assets.owlUp) &&
+      load("super/cosmic_owl_down.rgb565", "rgb565", assets.owlDown);
   if (ok && withSky) {
     ok = load("super/sky.rle", "rle332", assets.sky);
   }
@@ -1275,6 +1279,12 @@ uint16_t sfbMageBlastHeight = 0;
 const uint16_t* sfbMageRing = nullptr;
 uint16_t sfbMageRingWidth = 0;
 uint16_t sfbMageRingHeight = 0;
+const uint16_t* sfbOwlUp = nullptr;
+uint16_t sfbOwlUpWidth = 0;
+uint16_t sfbOwlUpHeight = 0;
+const uint16_t* sfbOwlDown = nullptr;
+uint16_t sfbOwlDownWidth = 0;
+uint16_t sfbOwlDownHeight = 0;
 const uint16_t* sfbPocketWatch = nullptr;
 uint16_t sfbPocketWatchWidth = 0;
 uint16_t sfbPocketWatchHeight = 0;
@@ -1378,6 +1388,8 @@ void bindSuperFlashyArt(const SuperFlashyAssets& assets) {
          sfbMageBlastHeight);
   setArt(assets.mageRing, sfbMageRing, sfbMageRingWidth,
          sfbMageRingHeight);
+  setArt(assets.owlUp, sfbOwlUp, sfbOwlUpWidth, sfbOwlUpHeight);
+  setArt(assets.owlDown, sfbOwlDown, sfbOwlDownWidth, sfbOwlDownHeight);
   setArt(assets.pocketWatch, sfbPocketWatch, sfbPocketWatchWidth,
          sfbPocketWatchHeight);
   setArt(assets.wood, sfbWood, sfbWoodWidth, sfbWoodHeight);

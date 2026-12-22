@@ -2,7 +2,9 @@
 
 Each level is a plain text file in this folder: `level1.txt`, `level2.txt`, ...
 The game plays them in order (natural order, so `level10.txt` comes after
-`level9.txt`) and loops back to level 1 after the last one.
+`level9.txt`) and loops back to level 1 after the last one. A level select
+screen comes first (buttons 1 and 4 move, 3 plays, 2 leaves); a run started
+past level 1 does not count for the best time.
 
 Reaching a nest shows the level's results. Button 1 redoes the level (hearts,
 lives and coins go back to how it began, and the total time runs on), 2
@@ -61,7 +63,7 @@ are padded with air, so you don't need trailing dots.
 | `x` | chain on wood |
 | `l` | lock (a solid block beside chained wood) |
 | `S` | player start (exactly one) |
-| `N` | a nest, the goal (at least one; reaching any of them finishes the level) |
+| `N` | a nest, the goal (at least one, except with `Q`; reaching any of them finishes the level) |
 | `G` | gorilla (patrols back and forth; both gorillas push cardboard boxes, keys and rats along, and rats cannot walk past them) |
 | `g` | red gorilla (chases you) |
 | `O` | golden egg (collectible; hangs exactly where you draw it) |
@@ -76,6 +78,7 @@ are padded with air, so you don't need trailing dots.
 | `f` | glow frog (hops faster the nearer you get, sometimes sideways; stomp it) |
 | `w` | MagiCcoon (stands and fires bursts of three red rings; teleports every 2.5 s; stomp it) |
 | `K` | MagiCcoon holding a key |
+| `Q` | cosmic owl, the final boss (at most one, main map only; stays where drawn; the egg it drops finishes the level, so it needs no nest) |
 | `y` | key (drops to the ground; touch to take it) |
 | `j` | magic bean (falls like one out of an `m` box) |
 | `A` | rat (waits until you come near, then chases you; hops up onto or drops down one block, including a cardboard box, but stops at higher drops and one-block gaps; it crosses a smaller gap; one drawn with nothing below it floats there until it wakes, then falls) |
@@ -169,6 +172,22 @@ XXXXXXXXXXXX..XX
   you. With the key it chases you again; kill it to get the key back.
 - Keys go with you into sublevels, and are lost when you die. Locks and
   MagiCcoons come back when the level restarts.
+
+## The cosmic owl
+
+The owl flies figure eights, swoops low across the arena (duck under it or jump
+it), shakes and then dives at you, teleports in above you, and drops red
+gorillas, rats and foxes (at most two around at once).
+
+- **Three hits kill it**, each a stomp or a thrown cardboard box or tennis ball.
+  After a hit it flickers for 5 seconds and cannot be hurt, and it speeds up.
+- After a dive it sits dazed for a moment: it cannot hurt you then.
+- When it dies it drops an egg. Taking it finishes the level, so a level with
+  the owl needs no nest (one that can be reached would skip the fight).
+
+It flies through blocks, so give it open air: its arena reaches to the first
+solid tiles left and right of the `Q`. `level5.txt` is its arena: keep it
+last, and number new levels before it.
 
 ## MagiCcoon blasts and bricks
 

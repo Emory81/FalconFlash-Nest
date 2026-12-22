@@ -43,6 +43,7 @@ SYMBOLS = {
     "F": "fox",
     "f": "glow frog",
     "w": "MagiCcoon",
+    "Q": "cosmic owl boss",
     "K": "MagiCcoon holding a key",
     "y": "key (opens a lock)",
     "j": "magic bean",
@@ -124,7 +125,12 @@ def parse(path: Path):
         subs.append((number, lv))
     main_level["subs"] = subs
 
-    if not main_level["nests"] and not any(lv["nests"] for _, lv in subs):
+    nests = main_level["nests"] or any(lv["nests"] for _, lv in subs)
+    if main_level["boss"][0] >= 0:  # ends with the owl's egg instead
+        if nests:
+            warnings.append("has Q (boss) and N (nest): the nest finishes the "
+                            "level even with the owl alive")
+    elif not nests:
         raise LevelError("needs at least one N (nest), here or in a sublevel")
     numbers = {n for n, _ in subs}
     maps = [main_level] + [lv for _, lv in subs]
@@ -145,7 +151,7 @@ def parse(path: Path):
 
 # Things with open space around them, which can have the background behind.
 # Chained wood and locks count too: they can vanish and show what is behind.
-LOOSE_THINGS = "SNGgFfwKOICcPThzkVAyj?xl0123456789"
+LOOSE_THINGS = "SNGgFfwKQOICcPThzkVAyj?xl0123456789"
 
 
 def dirt_cells(cell, width, rows):
@@ -280,6 +286,7 @@ def parse_map(lines, is_sub):
     starts, nests, gorillas, foxes, boxes, golds = [], [], [], [], [], []
     spots, infinities, coins, greens, items = [], [], [], [], []
     frogs, mages = [], []
+    bosses = []        # it flies, so it stays where it is drawn
     cardboard = set()  # cells a cardboard box ends up in
     piled = set()      # cells a gorilla ends up in
     loose = []         # eggs, rats, beans and keys placed in the map
@@ -308,6 +315,8 @@ def parse_map(lines, is_sub):
             elif ch in ("w", "K"):
                 mages.append((col, stand_row(f"{ch} (MagiCcoon)", col, row),
                               1 if ch == "K" else 0))
+            elif ch == "Q":
+                bosses.append((col, row))
             elif ch == "O":
                 golds.append((col, row))  # stays where it is drawn
             elif ch == "I":
@@ -361,6 +370,11 @@ def parse_map(lines, is_sub):
     if len(starts) != 1:
         raise LevelError(f"needs exactly one S (player start), found {len(starts)}")
 
+    if bosses and is_sub:
+        raise LevelError("Q (boss) can only be in the main map")
+    if len(bosses) > 1:
+        raise LevelError(f"at most one Q (boss), found {len(bosses)}")
+
     warnings = []
     for col in range(width):
         for row in range(rows):
@@ -394,6 +408,7 @@ def parse_map(lines, is_sub):
         "coins": coins, "greens": greens, "items": items,
         "loose": loose, "frogs": frogs, "mages": mages,
         "wood": wood, "chains": chains, "locks": locks,
+        "boss": bosses[0] if bosses else (-1, -1),
     }, warnings
 
 
@@ -473,7 +488,8 @@ def initializer(p, lv, subs="nullptr, nullptr, 0"):
             f"{p}_FROGS, {len(lv['frogs'])}, "
             f"{p}_MAGES, {len(lv['mages'])}, "
             + ", ".join(f"{p}_{key.upper()}" if any(lv[key]) else "nullptr"
-                        for key in ("wood", "chains", "locks")) + "}")
+                        for key in ("wood", "chains", "locks"))
+            + f", {lv['boss'][0]}, {lv['boss'][1]}}}")
 
 
 def emit(levels):
@@ -541,6 +557,8 @@ def emit(levels):
         "  const uint32_t* wood;             // per column: wood tiles (also solid)",
         "  const uint32_t* chains;           // per column: wood with a chain on it",
         "  const uint32_t* locks;            // per column: chains with a lock",
+        "  int16_t bossCol;                  // the cosmic owl; -1: no boss",
+        "  int16_t bossRow;",
         "};",
         "",
         f"constexpr uint8_t LEVEL_MAX_GORILLAS = {most('gorillas')};",

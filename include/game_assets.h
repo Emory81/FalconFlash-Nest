@@ -87,6 +87,8 @@ struct SuperFlashyAssets {
   GameAssetImage mageFire;
   GameAssetImage mageBlast;
   GameAssetImage mageRing;
+  GameAssetImage owlUp;
+  GameAssetImage owlDown;
   GameAssetImage pocketWatch;
   GameAssetImage wood;
   GameAssetImage chain;

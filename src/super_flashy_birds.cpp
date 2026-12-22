@@ -534,6 +534,70 @@ constexpr uint8_t STUN_TICKS = 70;  // about 2 s
 constexpr float STUN_KNOCK_SPEED = 4.5f;
 constexpr float STUN_KNOCK_FRICTION = 0.3f;
 
+// ---- The cosmic owl ---------------------------------------------------------
+// The final boss. It flies about the arena, swoops low across it (duck under or
+// jump it), dives at the bird, teleports and calls in enemies. Three stomps or
+// thrown things kill it, and it cannot be hurt for a while after each one. Its
+// level has no nest: the dead owl drops an egg, and taking that finishes it.
+enum class BossState : uint8_t {
+  Appear,  // fading in
+  Roam,    // figure eights
+  LineUp,  // off to one side, ready to swoop
+  Swoop,
+  Aim,     // shaking above the bird before a dive
+  Dive,
+  Dazed,   // where the dive ended: harmless, and easy to stomp
+  Rise,
+  Summon,
+  Vanish,  // fading out to teleport
+  Gone,
+};
+
+constexpr int16_t BOSS_ART_W = 53;  // super/cosmic_owl_*.rgb565
+constexpr int16_t BOSS_ART_H = 39;
+constexpr int16_t BOSS_W = 32;  // its body; the wings overhang it
+constexpr int16_t BOSS_H = 30;
+constexpr uint8_t BOSS_HITS = 3;
+constexpr uint32_t BOSS_INVULN_MS = 5000;
+constexpr uint32_t BOSS_GRACE_MS = 600;  // after a stomp it cannot bite
+constexpr uint8_t BOSS_MAX_MINIONS = 2;
+// All in ticks of FRAME_MS.
+constexpr uint16_t BOSS_FADE_TICKS = 12;
+constexpr uint16_t BOSS_GONE_TICKS = 18;
+constexpr uint16_t BOSS_ROAM_TICKS = 80;
+constexpr uint16_t BOSS_AIM_TICKS = 24;
+constexpr uint16_t BOSS_SWOOP_TICKS = 75;
+constexpr uint16_t BOSS_DAZED_TICKS = 50;
+constexpr uint16_t BOSS_SUMMON_TICKS = 25;
+
+struct Boss {
+  bool active;
+  BossState state;
+  float x;  // world x of the body's left side
+  float y;  // world y of the body's bottom
+  float fromX;  // where a swoop began
+  float fromY;
+  float toX;  // where a swoop or dive is headed
+  float toY;  // the bottom of the swoop, or where the dive lands
+  uint16_t timer;
+  uint16_t age;     // ticks alive, for the roaming path
+  uint8_t attack;   // place in the order of attacks
+  uint8_t hits;
+  uint8_t summons;  // picks which enemy comes next
+  bool diveNext;    // teleporting in to dive
+  uint32_t invulnUntil;
+  uint32_t graceUntil;
+  bool eggOut;  // dead, and its egg is there to be taken
+  float eggX;   // world x of the egg's left side
+  float eggY;   // world y of its bottom
+  float eggVy;
+  float floor;  // where the bird last stood: it flies at heights above this
+  float left;   // the walls of its arena, world x
+  float right;
+};
+
+Boss boss;
+
 void slowKnock(float& vx) {
   vx = vx > 0 ? max(0.0f, vx - STUN_KNOCK_FRICTION)
               : min(0.0f, vx + STUN_KNOCK_FRICTION);
@@ -1904,6 +1968,45 @@ void drawMage(TFT_eSPI& d, const Mage& m, int16_t mx) {
   }
 }
 
+void drawBoss(TFT_eSPI& d, int16_t cameraX) {
+  if (boss.eggOut) {
+    drawGlowingEgg(d, static_cast<int16_t>(boss.eggX) - cameraX,
+                   static_cast<int16_t>(boss.eggY) - EGG_SIZE, sfbGoldEgg,
+                   0xFFE0);
+  }
+  if (!boss.active) return;
+  // Its health, under the timers.
+  for (uint8_t i = 0; i < BOSS_HITS; ++i) {
+    const int16_t x = d.width() / 2 - 8 * BOSS_HITS + 16 * i + 1;
+    d.fillRect(x, 17, 14, 6, i < BOSS_HITS - boss.hits ? 0xFEA0 : 0x4208);
+    d.drawRect(x, 17, 14, 6, TFT_BLACK);
+  }
+  if (boss.state == BossState::Gone) return;
+  // Flickering while it cannot be hurt.
+  if (millis() < boss.invulnUntil && (millis() / 80) % 2 == 0) return;
+  // The wings beat faster as it gets ready to dive, and rest while it is dazed.
+  const uint32_t beat = boss.state == BossState::Aim ? 60 : 150;
+  const uint16_t* art =
+      boss.state == BossState::Dazed || (gAnimMs / beat) % 2 != 0 ? sfbOwlDown
+                                                                  : sfbOwlUp;
+  int16_t left = static_cast<int16_t>(boss.x) - cameraX -
+                 (BOSS_ART_W - BOSS_W) / 2;
+  if (boss.state == BossState::Aim) left += (boss.timer / 2) % 2 == 0 ? -2 : 2;
+  const int16_t top = static_cast<int16_t>(boss.y) - BOSS_ART_H + 2;
+  if (boss.state == BossState::Appear || boss.state == BossState::Vanish) {
+    const int shown = boss.state == BossState::Appear
+                          ? BOSS_FADE_TICKS - boss.timer
+                          : boss.timer;
+    drawDissolved(d, left, top, BOSS_ART_W, BOSS_ART_H, art, false,
+                  shown * 16 / BOSS_FADE_TICKS);
+  } else {
+    drawScaled(d, left, top, BOSS_ART_W, BOSS_ART_H, art, false, BOSS_ART_H, 1);
+  }
+  if (boss.state == BossState::Dazed || boss.state == BossState::Summon) {
+    drawStun(d, static_cast<int16_t>(boss.x) - cameraX + BOSS_W / 2, top + 4);
+  }
+}
+
 void drawBlast(TFT_eSPI& d, const Blast& b, int16_t cameraX) {
   if (b.life == 0 || sfbMageRing == nullptr) return;
   // The ring, centered in a tile so it can be turned the way it flies.
@@ -2015,6 +2118,7 @@ void drawFrame(TFT_eSPI& d, const Player& p, const Gorilla* gorillas,
     if (mx + reach < 0 || mx - reach > d.width()) continue;
     drawMage(d, m, mx);
   }
+  drawBoss(d, cameraX);
   for (const auto& b : blasts) drawBlast(d, b, cameraX);
   for (const auto& k : keys) {
     if (!k.active) continue;
@@ -2772,6 +2876,22 @@ void initObjects(int16_t screenH) {
     foxes[i] = {true, foxCol * TILE + (TILE - FOX_W) / 2.0f,
                 static_cast<float>(spawnY(level->foxes[i][1], screenH)), 0, 0,
                 FoxState::Idle, 0, false};
+  }
+  boss = {};
+  if (level->bossCol >= 0) {
+    boss.active = true;
+    boss.state = BossState::Appear;
+    boss.timer = BOSS_FADE_TICKS;
+    boss.x = level->bossCol * TILE + (TILE - BOSS_W) / 2.0f;
+    boss.y = static_cast<float>(spawnY(level->bossRow, screenH));
+    boss.floor = static_cast<float>(spawnY(level->startRow, screenH));
+    // Its arena reaches to the first solid tiles either side of where it starts.
+    int16_t left = level->bossCol;
+    while (left > 0 && !solidTile(left - 1, level->bossRow)) --left;
+    int16_t right = level->bossCol + 1;
+    while (right < level->tiles && !solidTile(right, level->bossRow)) ++right;
+    boss.left = left * TILE;
+    boss.right = right * TILE;
   }
 }
 
@@ -4570,6 +4690,318 @@ int sublevelFor(const Level& here, const Level& main, int16_t col,
   return sublevelNumbered(main, wanted);
 }
 
+// ---- The cosmic owl's behaviour --------------------------------------------
+// Straight toward (x, y); true once it is there.
+bool bossFlyTo(float x, float y, float speed) {
+  const float dx = x - boss.x;
+  const float dy = y - boss.y;
+  const float distance = sqrtf(dx * dx + dy * dy);
+  if (distance <= speed) {
+    boss.x = x;
+    boss.y = y;
+    return true;
+  }
+  boss.x += dx / distance * speed;
+  boss.y += dy / distance * speed;
+  return false;
+}
+
+void bossEnter(BossState state, uint16_t ticks = 0) {
+  boss.state = state;
+  boss.timer = ticks;
+}
+
+uint8_t bossMinions(const Gorilla* gorillas) {
+  uint8_t count = 0;
+  for (uint8_t i = 0; i < MAX_GORILLAS; ++i) count += gorillas[i].alive;
+  for (const auto& r : rats) count += r.active;
+  for (const auto& f : foxes) count += f.active;
+  return count;
+}
+
+// Drops the next enemy from under the owl: a red gorilla, a rat or a fox.
+void bossSummon(Gorilla* gorillas, int16_t screenH) {
+  const float middle = boss.x + BOSS_W / 2.0f;
+  const float bottom = boss.y;
+  const uint8_t which = boss.summons++ % 3;
+  if (which == 0) {
+    for (uint8_t i = 0; i < MAX_GORILLAS; ++i) {
+      if (gorillas[i].alive) continue;
+      const float x = middle - GORILLA_W / 2.0f;
+      float ground = surfaceBelow(x, GORILLA_W, bottom, 4.0f, screenH);
+      if (ground < 0) ground = screenH - TILE;
+      gorillas[i] = {x,
+                     bottom,
+                     0,
+                     x,
+                     static_cast<int8_t>(random(2) == 0 ? 1 : -1),
+                     true,
+                     true,
+                     ground,
+                     static_cast<int16_t>(lroundf((screenH - ground) / TILE))};
+      break;
+    }
+  } else if (which == 1) {
+    // Rats live in the egg slots; these are the spare ones.
+    for (uint16_t i = LEVEL_MAX_SPECIALS; i < SPECIAL_SLOTS; ++i) {
+      if (rats[i].active || eggs[i].state != EggState::None) continue;
+      rats[i] = {true, middle - RAT_W / 2.0f, bottom, 0, true};
+      break;
+    }
+  } else {
+    for (auto& f : foxes) {
+      if (f.active) continue;
+      f = {true, middle - FOX_W / 2.0f, bottom, 0, 0, FoxState::Idle, 0, false};
+      break;
+    }
+  }
+  audioPlayTone(311, 120);
+}
+
+// The owl is dead: it tumbles away with everything it called in, and leaves
+// its egg behind.
+void bossDie(Gorilla* gorillas, float fromX) {
+  boss.active = false;
+  knockOff(sfbOwlUp, BOSS_ART_W, BOSS_ART_H,
+           boss.x - (BOSS_ART_W - BOSS_W) / 2.0f, boss.y, fromX);
+  for (uint8_t i = 0; i < MAX_GORILLAS; ++i) {
+    Gorilla& g = gorillas[i];
+    if (!g.alive) continue;
+    g.alive = false;
+    knockOff(g.red ? sfbRedGorilla : sfbGorilla, GORILLA_W, GORILLA_H, g.x, g.y,
+             fromX);
+  }
+  for (auto& r : rats) {
+    if (!r.active) continue;
+    r.active = false;
+    knockOff(sfbRat, RAT_W, RAT_H, r.x, r.y, fromX);
+  }
+  for (auto& f : foxes) {
+    if (!f.active) continue;
+    f.active = false;
+    knockOff(sfbFox, FOX_W, FOX_H, f.x, f.y, fromX);
+  }
+  boss.eggOut = true;
+  boss.eggX = boss.x + (BOSS_W - EGG_SIZE) / 2.0f;
+  boss.eggY = boss.y;
+  boss.eggVy = EGG_HOP_VELOCITY;  // it pops up, then falls
+  audioPlayTone(1760, 400);
+}
+
+// A stomp or a thrown thing landed. Nothing happens while it is flickering.
+void bossHit(Gorilla* gorillas, uint32_t now, float fromX) {
+  if (now < boss.invulnUntil) return;
+  if (++boss.hits >= BOSS_HITS) {
+    bossDie(gorillas, fromX);
+    return;
+  }
+  boss.invulnUntil = now + BOSS_INVULN_MS;
+  bossEnter(BossState::Rise);
+  audioPlayTone(220, 200);
+}
+
+// Picks what comes after roaming.
+void bossAttack(const Player& p, const Gorilla* gorillas, float left,
+                float right) {
+  enum class Attack : uint8_t { Swoop, Dive, Summon, Teleport };
+  constexpr Attack ORDER[] = {Attack::Swoop,    Attack::Dive, Attack::Summon,
+                              Attack::Teleport, Attack::Swoop, Attack::Summon,
+                              Attack::Dive};
+  Attack next = ORDER[boss.attack];
+  boss.attack = (boss.attack + 1) % (sizeof(ORDER) / sizeof(ORDER[0]));
+  if (next == Attack::Summon && bossMinions(gorillas) >= BOSS_MAX_MINIONS) {
+    next = Attack::Dive;
+  }
+  // Swoops and summons start from the side away from the bird.
+  const float farSide =
+      p.x + PLAYER_W / 2.0f < (boss.left + boss.right) / 2.0f ? right : left;
+  switch (next) {
+    case Attack::Swoop:
+      boss.toX = farSide;
+      bossEnter(BossState::LineUp);
+      break;
+    case Attack::Dive:
+      bossEnter(BossState::Aim, BOSS_AIM_TICKS);
+      break;
+    case Attack::Summon:
+      boss.toX = farSide;
+      bossEnter(BossState::Summon, BOSS_SUMMON_TICKS);
+      break;
+    case Attack::Teleport:
+      boss.diveNext = true;
+      bossEnter(BossState::Vanish, BOSS_FADE_TICKS);
+      audioPlayTone(466, 60);
+      break;
+  }
+}
+
+// One tick of the owl's flying.
+void moveBoss(const Player& p, Gorilla* gorillas, int16_t screenH) {
+  // It gets quicker with every hit.
+  const float haste = 1.0f + 0.2f * boss.hits;
+  if (p.onGround) boss.floor = p.y;
+  // Kept clear of the timers when the bird is near the top of the map.
+  const float highest = max(50.0f + BOSS_H / 2, boss.floor - 154.0f);
+  const float hover = max(highest + 5.0f, boss.floor - 109.0f);
+  const float left = boss.left + 2.0f;
+  const float right = max(left, boss.right - BOSS_W - 2.0f);
+  const float middle = (boss.left + boss.right) / 2.0f;
+  const float overBird =
+      constrain(p.x + (PLAYER_W - BOSS_W) / 2.0f, left, right);
+  ++boss.age;
+  switch (boss.state) {
+    case BossState::Appear:
+      if (--boss.timer == 0) {
+        if (boss.diveNext) {
+          boss.diveNext = false;
+          bossEnter(BossState::Aim, BOSS_AIM_TICKS);
+        } else {
+          bossEnter(BossState::Roam, BOSS_ROAM_TICKS);
+        }
+      }
+      break;
+    case BossState::Roam: {
+      const float angle = boss.age * 0.04f * haste;
+      bossFlyTo(left + (right - left) * (0.5f + 0.5f * sinf(angle)),
+                hover + 30.0f * sinf(2.0f * angle), 4.0f * haste);
+      if (--boss.timer == 0) bossAttack(p, gorillas, left, right);
+      break;
+    }
+    case BossState::LineUp:
+      if (bossFlyTo(boss.toX, hover, 5.0f * haste)) {
+        boss.fromX = boss.x;
+        boss.fromY = boss.y;
+        boss.toX = boss.x < middle - BOSS_W / 2.0f ? right : left;
+        // Low enough to need ducking or jumping, but clear of a crouched bird.
+        boss.toY = max(hover, p.y - 19.0f);
+        bossEnter(BossState::Swoop,
+                  static_cast<uint16_t>(BOSS_SWOOP_TICKS / haste));
+        audioPlayTone(587, 150);
+      }
+      break;
+    case BossState::Swoop: {
+      const uint16_t total = static_cast<uint16_t>(BOSS_SWOOP_TICKS / haste);
+      --boss.timer;
+      const float t = 1.0f - static_cast<float>(boss.timer) / total;
+      boss.x = boss.fromX + (boss.toX - boss.fromX) * t;
+      // Down quickly, level along the bottom, and up again.
+      boss.y = boss.fromY + (boss.toY - boss.fromY) *
+                                min(1.0f, 2.0f * sinf(PI * t));
+      if (boss.timer == 0) bossEnter(BossState::Roam, BOSS_ROAM_TICKS / 2);
+      break;
+    }
+    case BossState::Aim:
+      bossFlyTo(overBird, highest + 15.0f, 5.0f * haste);
+      if (--boss.timer == 0) {
+        // It commits to where the bird is now.
+        boss.toX = overBird;
+        boss.toY = surfaceBelow(overBird, BOSS_W, p.y - 1.0f, 4.0f, screenH);
+        if (boss.toY < 0) boss.toY = boss.floor;
+        bossEnter(BossState::Dive);
+        audioPlayTone(880, 100);
+      }
+      break;
+    case BossState::Dive:
+      if (bossFlyTo(boss.toX, boss.toY, 7.0f * haste)) {
+        bossEnter(BossState::Dazed, BOSS_DAZED_TICKS - 6 * boss.hits);
+        audioPlayTone(130, 100);
+      }
+      break;
+    case BossState::Dazed:
+      if (--boss.timer == 0) bossEnter(BossState::Rise);
+      break;
+    case BossState::Rise:
+      if (bossFlyTo(boss.x, hover, 4.0f * haste)) {
+        bossEnter(BossState::Roam, BOSS_ROAM_TICKS);
+      }
+      break;
+    case BossState::Summon:
+      // The wait only starts once it has got there.
+      if (bossFlyTo(boss.toX, highest + 30.0f, 5.0f * haste) &&
+          --boss.timer == 0) {
+        bossSummon(gorillas, screenH);
+        bossEnter(BossState::Roam, BOSS_ROAM_TICKS);
+      }
+      break;
+    case BossState::Vanish:
+      if (--boss.timer == 0) bossEnter(BossState::Gone, BOSS_GONE_TICKS);
+      break;
+    case BossState::Gone:
+      if (--boss.timer == 0) {
+        // Back right above the bird, ready to dive.
+        boss.x = overBird;
+        boss.y = highest + 15.0f;
+        bossEnter(BossState::Appear, BOSS_FADE_TICKS);
+        audioPlayTone(932, 60);
+      }
+      break;
+  }
+}
+
+// The egg falls to whatever is below. True once the bird takes it, which it can
+// only after it has landed, so that the last stomp does not snatch it unseen.
+bool updateBossEgg(const Player& p, int16_t screenH) {
+  const float prevY = boss.eggY;
+  boss.eggVy = min(boss.eggVy + GRAVITY, MAX_FALL);
+  boss.eggY += boss.eggVy;
+  float surface = surfaceBelow(boss.eggX, EGG_SIZE, prevY, 4.0f, screenH);
+  if (surface < 0) surface = screenH - TILE;  // never lost down a pit
+  if (boss.eggVy < 0 || boss.eggY < surface) return false;
+  boss.eggY = surface;
+  boss.eggVy = 0;
+  if (p.x + PLAYER_W <= boss.eggX || p.x >= boss.eggX + EGG_SIZE ||
+      p.y <= boss.eggY - EGG_SIZE || p.y - boxHeight(p) >= boss.eggY) {
+    return false;
+  }
+  boss.eggOut = false;
+  audioPlayTone(2093, 120);
+  return true;
+}
+
+// True when the owl's egg has been taken, which finishes the level.
+bool updateBoss(Player& p, Gorilla* gorillas, Status& st, uint32_t now,
+                int16_t screenH) {
+  if (boss.eggOut) return updateBossEgg(p, screenH);
+  if (!boss.active) return false;
+  const float prevY = boss.y;
+  if (!gTimeStopped) moveBoss(p, gorillas, screenH);
+  // Faded out, even partly, it cannot be touched.
+  if (boss.state == BossState::Appear || boss.state == BossState::Vanish ||
+      boss.state == BossState::Gone) {
+    return false;
+  }
+
+  // Thrown boxes and balls bounce off it, flickering or not.
+  for (auto& it : items) {
+    if (it.state != ItemState::Free || !it.thrown) continue;
+    const float s = itemSize(it);
+    if (it.x + s <= boss.x || it.x >= boss.x + BOSS_W ||
+        it.y <= boss.y - BOSS_H || it.y - s >= boss.y) {
+      continue;
+    }
+    const float fromX = it.x + s / 2.0f - it.vx * 4;
+    it.thrown = false;
+    it.vx = -it.vx * ITEM_BOUNCE;
+    audioPlayTone(330, 40);
+    bossHit(gorillas, now, fromX);
+    if (!boss.active) return false;
+  }
+
+  const float top = boss.y - BOSS_H;
+  if (!enemyOverlapX(p, boss.x, BOSS_W) || p.y + BIRD_SINK < top ||
+      enemyHitTop(p) > boss.y) {
+    return false;
+  }
+  if (cameDownOn(p, top + max(0.0f, prevY - boss.y))) {
+    stompBounce(p, boss.y);
+    boss.graceUntil = now + BOSS_GRACE_MS;
+    bossHit(gorillas, now, p.x + PLAYER_W / 2.0f);
+  } else if (boss.state != BossState::Dazed && now >= boss.graceUntil) {
+    hurtPlayer(p, st, now, boss.x + BOSS_W / 2.0f);
+  }
+  return false;
+}
+
 // Everything in the main level that is kept while the bird is in a sublevel.
 struct AreaState {
   Box boxes[BOX_SLOTS];
@@ -4581,6 +5013,7 @@ struct AreaState {
   Frog frogs[FROG_MAX];
   Mage mages[MAGE_MAX];
   Key keys[KEY_SLOTS];
+  Boss boss;
   uint8_t keysOwed;
   uint32_t opened[LEVEL_MAX_LOCK_COLS];
   Gorilla gorillas[MAX_GORILLAS];
@@ -4615,6 +5048,7 @@ void saveArea(const Gorilla* gorillas) {
   memcpy(mainArea->frogs, frogs, sizeof(frogs));
   memcpy(mainArea->mages, mages, sizeof(mages));
   memcpy(mainArea->keys, keys, sizeof(keys));
+  mainArea->boss = boss;
   mainArea->keysOwed = gKeysOwed;
   memcpy(mainArea->opened, gOpened, sizeof(gOpened));
   memcpy(mainArea->gorillas, gorillas, sizeof(mainArea->gorillas));
@@ -4638,6 +5072,7 @@ void restoreArea(Gorilla* gorillas) {
   memcpy(frogs, mainArea->frogs, sizeof(frogs));
   memcpy(mages, mainArea->mages, sizeof(mages));
   memcpy(keys, mainArea->keys, sizeof(keys));
+  boss = mainArea->boss;
   gKeysOwed = mainArea->keysOwed;
   memcpy(gOpened, mainArea->opened, sizeof(gOpened));
   for (auto& b : blasts) b.life = 0;
@@ -4764,7 +5199,8 @@ uint32_t bestRunTime(uint32_t finishedMs, bool& newBest) {
 
 // Drawn straight to the screen: it does not move.
 void drawLevelEnd(TFT_eSPI& d, const Level& main, uint8_t number, bool last,
-                  uint32_t levelMs, uint32_t totalMs, int lives) {
+                  uint32_t levelMs, uint32_t totalMs, int lives,
+                  bool fullRun) {
   constexpr uint16_t BACK = 0x0008;  // dark blue
   constexpr int16_t LEFT = 14;
   constexpr int16_t ROW = 22;
@@ -4802,7 +5238,7 @@ void drawLevelEnd(TFT_eSPI& d, const Level& main, uint8_t number, bool last,
   formatTime(text, sizeof(text), totalMs);
   row("Total time", text, TFT_WHITE);
   bool newBest = false;
-  const uint32_t best = bestRunTime(last ? totalMs : 0, newBest);
+  const uint32_t best = bestRunTime(last && fullRun ? totalMs : 0, newBest);
   if (best > 0) {
     formatTime(text, sizeof(text), best);
   } else {
@@ -4882,6 +5318,64 @@ Button waitForChoice() {
   }
   waitForButtonRelease();
   return choice;
+}
+
+// ---- Level select -----------------------------------------------------------
+// Shown on the way in. BTN1 and BTN4 move, BTN3 plays, BTN2 goes back to the
+// menu. Returns the level's place in LEVELS, or -1 to leave.
+int chooseLevel(TFT_eSPI& d) {
+  constexpr uint16_t BACK = 0x0008;  // dark blue
+  constexpr int16_t PER_ROW = 5;
+  constexpr int16_t SIZE = 48;
+  constexpr int16_t STEP = 58;
+  int picked = 0;
+  waitForButtonRelease();  // the press that opened the game does not count
+  readButtonEvent();
+  d.fillScreen(BACK);
+  d.setTextFont(1);
+  d.setTextSize(2);
+  d.setTextDatum(TC_DATUM);
+  d.setTextColor(TFT_YELLOW, BACK);
+  d.drawString("SELECT LEVEL", d.width() / 2, 20);
+  d.setTextSize(1);
+  d.setTextColor(TFT_WHITE, BACK);
+  d.drawString("1: previous  4: next  3: play  2: menu", d.width() / 2,
+               d.height() - 16);
+  while (true) {
+    for (int i = 0; i < LEVEL_COUNT; ++i) {
+      const int inRow = min<int>(PER_ROW, LEVEL_COUNT - i / PER_ROW * PER_ROW);
+      const int16_t x = (d.width() - inRow * STEP + STEP - SIZE) / 2 +
+                        (i % PER_ROW) * STEP;
+      const int16_t y = 60 + i / PER_ROW * STEP;
+      const uint16_t fill = i == picked ? TFT_YELLOW : 0x4208;
+      const uint16_t ink = i == picked ? TFT_BLACK : TFT_WHITE;
+      d.fillRoundRect(x, y, SIZE, SIZE, 6, fill);
+      d.setTextColor(ink, fill);
+      d.setTextDatum(MC_DATUM);
+      d.setTextSize(2);
+      char number[4];
+      snprintf(number, sizeof(number), "%d", i + 1);
+      const bool hasBoss = LEVELS[i].bossCol >= 0;
+      d.drawString(number, x + SIZE / 2, y + SIZE / 2 - (hasBoss ? 6 : 0));
+      if (hasBoss) {
+        d.setTextSize(1);
+        d.drawString("BOSS", x + SIZE / 2, y + SIZE - 10);
+      }
+    }
+    Button choice = Button::None;
+    while (choice == Button::None) {
+      delay(10);
+      choice = readButtonEvent();
+    }
+    if (choice == Button::Button1) {
+      picked = (picked + LEVEL_COUNT - 1) % LEVEL_COUNT;
+    } else if (choice == Button::Button4) {
+      picked = (picked + 1) % LEVEL_COUNT;
+    } else {
+      return choice == Button::Button3 ? picked : -1;
+    }
+    audioPlayTone(880, 30);
+  }
 }
 
 void respawn(Player& p, int16_t screenH) {
@@ -5038,7 +5532,12 @@ void runSuperFlashyBirds(TFT_eSPI& display) {
   gFrameBuffer =
       fullFrame ? static_cast<uint8_t*>(frame.getPointer()) : nullptr;
 
-  level = &LEVELS[0];
+  const int startLevel = chooseLevel(display);
+  waitForButtonRelease();  // the press that chose it is not a jump
+  // Only a run from level 1 can set a best time.
+  bool fullRun = startLevel == 0;
+  uint8_t levelIndex = max(0, startLevel);
+  level = &LEVELS[levelIndex];
   int16_t worldH = level->rows * TILE;  // physics "screenH": the world bottom
   float cameraYf = 0;
   bool snapCamera = true;
@@ -5046,7 +5545,6 @@ void runSuperFlashyBirds(TFT_eSPI& display) {
   Player p;
   respawn(p, worldH);
   Gorilla gorillas[MAX_GORILLAS];
-  uint8_t levelIndex = 0;
   initGorillas(gorillas, worldH);
   initObjects(worldH);
   gKeysHeld = 0;
@@ -5165,7 +5663,7 @@ void runSuperFlashyBirds(TFT_eSPI& display) {
     wipeIn();
   };
 
-  while (true) {
+  while (startLevel >= 0) {
     const uint32_t now = millis();
     const Button sampledEvent = readButtonEvent();
     const Button held = readButton();
@@ -5452,6 +5950,7 @@ void runSuperFlashyBirds(TFT_eSPI& display) {
     updateParticles();
     updateCorpses(worldH);
     bool levelDone = updateObjects(p, status, now, worldH, gorillas);
+    if (updateBoss(p, gorillas, status, now, worldH)) levelDone = true;
     updateKeys(p, gorillas, screenW, worldH, cameraYf);
     changeBricks(gorillas, worldH);
     updateBeans(p, worldH, skyY);
@@ -5617,7 +6116,7 @@ void runSuperFlashyBirds(TFT_eSPI& display) {
         delay(600);  // a moment on the nest first
         drawLevelEnd(display, LEVELS[levelIndex], levelIndex + 1,
                      levelIndex + 1 == LEVEL_COUNT, levelMs, totalMs,
-                     status.lives);
+                     status.lives, fullRun);
         choice = waitForChoice();
         if (choice == Button::Button3) break;  // leave the game
       }
@@ -5625,6 +6124,7 @@ void runSuperFlashyBirds(TFT_eSPI& display) {
       levelMs = 0;
       if (gameOver || choice == Button::Button2) {  // restart the game
         levelIndex = 0;
+        fullRun = true;
         totalMs = 0;
         status.hp = PLAYER_MAX_HP;
         status.lives = START_LIVES;
@@ -5636,7 +6136,10 @@ void runSuperFlashyBirds(TFT_eSPI& display) {
         coinCount = startCoins;
       } else {
         levelIndex = (levelIndex + 1) % LEVEL_COUNT;
-        if (levelIndex == 0) totalMs = 0;  // a new run
+        if (levelIndex == 0) {  // a new run
+          totalMs = 0;
+          fullRun = true;
+        }
       }
       startHp = status.hp;
       startLives = status.lives;

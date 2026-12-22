@@ -182,6 +182,12 @@ extern uint16_t sfbMageBlastHeight;
 extern const uint16_t* sfbMageRing;
 extern uint16_t sfbMageRingWidth;
 extern uint16_t sfbMageRingHeight;
+extern const uint16_t* sfbOwlUp;  // the cosmic owl boss
+extern uint16_t sfbOwlUpWidth;
+extern uint16_t sfbOwlUpHeight;
+extern const uint16_t* sfbOwlDown;
+extern uint16_t sfbOwlDownWidth;
+extern uint16_t sfbOwlDownHeight;
 extern const uint16_t* sfbPocketWatch;
 extern uint16_t sfbPocketWatchWidth;
 extern uint16_t sfbPocketWatchHeight;

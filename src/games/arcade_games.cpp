@@ -821,7 +821,9 @@ float golfFloorBelow(const GolfGrid& grid, float left, float right, float y) {
 // then, red ones also walk back and forth, and frogs jump straight up and down.
 void golfFoeStep(GolfFoe& e, const GolfGrid& grid) {
   if (!e.active || e.carrier != 0) return;  // one on a head rides it
-  const float half = golfFoeHalfWidth(e.kind);
+  // Against the map they are one tile wide, so a frog in a one-tile shaft is
+  // not caught on the blocks either side of it.
+  const float half = 8.0f;
   const float height = golfFoeHeight(e.kind);
   const float below =
       golfFloorBelow(grid, e.x - half, e.x + half - 0.01f, e.y);
@@ -845,15 +847,17 @@ void golfFoeStep(GolfFoe& e, const GolfGrid& grid) {
     const float lead = next + e.dir * half;
     bool blocked = fabsf(next - e.homeX) > GOLF_PATROL_RANGE || lead < 0 ||
                    lead > grid.columns * static_cast<float>(GOLF_TILE);
-    for (const float up : {2.0f, height - 2.0f}) {
+    // From the very soles of its feet, so it cannot drift into a ledge.
+    for (const float up : {0.01f, height / 2.0f, height - 2.0f}) {
       if (golfSolid(grid.at(static_cast<int16_t>(floorf(lead / GOLF_TILE)),
                             static_cast<int16_t>(floorf((e.y - up) / GOLF_TILE))))) {
         blocked = true;
       }
     }
-    // It turns round at a drop rather than walking off.
-    if (standing &&
-        golfFloorBelow(grid, next - half, next + half - 0.01f, e.y) - e.y > 2) {
+    // It turns round at a drop rather than walking off, mid-hop too.
+    if (golfFloorBelow(grid, next - half, next + half - 0.01f, e.y) -
+            golfFloorBelow(grid, e.x - half, e.x + half - 0.01f, e.y) >
+        2) {
       blocked = true;
     }
     if (blocked) {
@@ -869,7 +873,9 @@ void golfFoeStep(GolfFoe& e, const GolfGrid& grid) {
     const int16_t row = static_cast<int16_t>(floorf((e.y - height) / GOLF_TILE));
     if (golfSolid(grid.at(static_cast<int16_t>(floorf((e.x - half) / GOLF_TILE)), row)) ||
         golfSolid(grid.at(static_cast<int16_t>(floorf((e.x + half - 0.01f) / GOLF_TILE)), row))) {
-      e.y = (row + 1) * static_cast<float>(GOLF_TILE) + height;
+      // Never below where it was: a gap lower than it is tall would otherwise
+      // push its feet into the floor, and it would fall through.
+      e.y = min((row + 1) * static_cast<float>(GOLF_TILE) + height, was);
       e.vy = 0;
     }
   } else {

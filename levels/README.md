@@ -176,11 +176,16 @@ XXXXXXXXXXXX..XX
 ## The cosmic owl
 
 The owl flies figure eights, swoops low across the arena (duck under it or jump
-it), shakes and then dives at you, teleports in above you, and drops red
-gorillas, rats and foxes (at most two around at once).
+it), shakes and then dives at you, and teleports in above you. Often it drops a
+shower: two or three red gorillas, rats and foxes (at most five around at
+once), two pickups (coins, red, blue or green eggs, pocket watches) and a
+tennis ball or cardboard box.
 
-- **Three hits kill it**, each a stomp or a thrown cardboard box or tennis ball.
-  After a hit it flickers for 5 seconds and cannot be hurt, and it speeds up.
+- **Five hits kill it**, each a stomp or a thrown cardboard box or tennis ball.
+  After a hit it flickers for 5 seconds, when it cannot be hurt and cannot
+  hurt you, and it speeds up.
+- A pocket watch stops time for only 5 seconds here, and hitting the owl starts
+  it again.
 - After a dive it sits dazed for a moment: it cannot hurt you then.
 - When it dies it drops an egg. Taking it finishes the level, so a level with
   the owl needs no nest (one that can be reached would skip the fight).

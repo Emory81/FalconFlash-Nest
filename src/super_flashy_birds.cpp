@@ -257,7 +257,7 @@ struct Box {
   uint16_t slot;  // its place in eggs / beans (not used by plain bricks)
 };
 
-enum class EggState : uint8_t { None, Emerging, Idle, Hop, Open };
+enum class EggState : uint8_t { None, Emerging, Idle, Hop, Open, Falling };
 
 // Red refills hearts, blue is a speed boost, green is an extra life. A coin
 // comes out of a coin brick and behaves like an egg that is never rotten.
@@ -536,9 +536,10 @@ constexpr float STUN_KNOCK_FRICTION = 0.3f;
 
 // ---- The cosmic owl ---------------------------------------------------------
 // The final boss. It flies about the arena, swoops low across it (duck under or
-// jump it), dives at the bird, teleports and calls in enemies. Three stomps or
-// thrown things kill it, and it cannot be hurt for a while after each one. Its
-// level has no nest: the dead owl drops an egg, and taking that finishes it.
+// jump it), dives at the bird, teleports and drops enemies, pickups and things
+// to throw. Five stomps or thrown things kill it, and it cannot be hurt for a
+// while after each one. Its level has no nest: the dead owl drops an egg, and
+// taking that finishes it.
 enum class BossState : uint8_t {
   Appear,  // fading in
   Roam,    // figure eights
@@ -557,10 +558,11 @@ constexpr int16_t BOSS_ART_W = 53;  // super/cosmic_owl_*.rgb565
 constexpr int16_t BOSS_ART_H = 39;
 constexpr int16_t BOSS_W = 32;  // its body; the wings overhang it
 constexpr int16_t BOSS_H = 30;
-constexpr uint8_t BOSS_HITS = 3;
+constexpr uint8_t BOSS_HITS = 5;
 constexpr uint32_t BOSS_INVULN_MS = 5000;
-constexpr uint32_t BOSS_GRACE_MS = 600;  // after a stomp it cannot bite
-constexpr uint8_t BOSS_MAX_MINIONS = 2;
+constexpr uint32_t BOSS_WATCH_MS = 5000;  // a pocket watch lasts this long here
+constexpr uint8_t BOSS_MAX_MINIONS = 5;  // enemies around at once
+constexpr uint8_t BOSS_MAX_ITEMS = 3;    // boxes and balls lying about
 // All in ticks of FRAME_MS.
 constexpr uint16_t BOSS_FADE_TICKS = 12;
 constexpr uint16_t BOSS_GONE_TICKS = 18;
@@ -584,9 +586,9 @@ struct Boss {
   uint8_t attack;   // place in the order of attacks
   uint8_t hits;
   uint8_t summons;  // picks which enemy comes next
+  uint8_t drops;    // picks the egg slot the next pickup takes
   bool diveNext;    // teleporting in to dive
   uint32_t invulnUntil;
-  uint32_t graceUntil;
   bool eggOut;  // dead, and its egg is there to be taken
   float eggX;   // world x of the egg's left side
   float eggY;   // world y of its bottom
@@ -2953,7 +2955,8 @@ void takeEgg(EggKind kind, Status& st, uint32_t now, uint8_t gold) {
   } else if (kind == EggKind::Blue) {
     st.speedBoostUntil = now + BOOST_MS;
   } else if (kind == EggKind::Watch) {
-    st.timeStopUntil = now + BOOST_MS;  // as long as a blue egg
+    // As long as a blue egg, but much shorter against the owl.
+    st.timeStopUntil = now + (boss.active ? BOSS_WATCH_MS : BOOST_MS);
     gTimeStopped = true;
   } else if (kind == EggKind::Green) {
     ++st.lives;
@@ -3776,6 +3779,17 @@ bool updateObjects(Player& p, Status& st, uint32_t now, int16_t screenH,
         e.y -= EGG_EMERGE_SPEED;
         if (e.y <= e.restY) {
           e.y = e.restY;
+          e.state = EggState::Idle;
+        }
+        break;
+      case EggState::Falling:  // dropped by the owl; it can be caught
+        e.vy = min(e.vy + GRAVITY, MAX_FALL);
+        e.y = min(e.y + e.vy, e.restY);
+        if (p.x + PLAYER_W > e.x && p.x < e.x + EGG_SIZE &&
+            pBottom > e.y - EGG_SIZE && pTop < e.y) {
+          e.state = EggState::None;
+          takeEgg(e.kind, st, now, e.timer);
+        } else if (e.y >= e.restY) {
           e.state = EggState::Idle;
         }
         break;
@@ -4719,9 +4733,8 @@ uint8_t bossMinions(const Gorilla* gorillas) {
   return count;
 }
 
-// Drops the next enemy from under the owl: a red gorilla, a rat or a fox.
-void bossSummon(Gorilla* gorillas, int16_t screenH) {
-  const float middle = boss.x + BOSS_W / 2.0f;
+// Drops the next enemy with its left side at x: a red gorilla, a rat or a fox.
+void bossDropEnemy(Gorilla* gorillas, float middle, int16_t screenH) {
   const float bottom = boss.y;
   const uint8_t which = boss.summons++ % 3;
   if (which == 0) {
@@ -4729,7 +4742,7 @@ void bossSummon(Gorilla* gorillas, int16_t screenH) {
       if (gorillas[i].alive) continue;
       const float x = middle - GORILLA_W / 2.0f;
       float ground = surfaceBelow(x, GORILLA_W, bottom, 4.0f, screenH);
-      if (ground < 0) ground = screenH - TILE;
+      if (ground < 0) ground = boss.floor;
       gorillas[i] = {x,
                      bottom,
                      0,
@@ -4739,22 +4752,80 @@ void bossSummon(Gorilla* gorillas, int16_t screenH) {
                      true,
                      ground,
                      static_cast<int16_t>(lroundf((screenH - ground) / TILE))};
-      break;
+      return;
     }
   } else if (which == 1) {
     // Rats live in the egg slots; these are the spare ones.
     for (uint16_t i = LEVEL_MAX_SPECIALS; i < SPECIAL_SLOTS; ++i) {
-      if (rats[i].active || eggs[i].state != EggState::None) continue;
+      if (rats[i].active) continue;
       rats[i] = {true, middle - RAT_W / 2.0f, bottom, 0, true};
-      break;
+      return;
     }
   } else {
     for (auto& f : foxes) {
       if (f.active) continue;
       f = {true, middle - FOX_W / 2.0f, bottom, 0, 0, FoxState::Idle, 0, false};
-      break;
+      return;
     }
   }
+}
+
+// Drops an egg, watch or coin. They take the spare egg slots in turn, so a new
+// one replaces the oldest still lying about.
+void bossDropPickup(float middle, int16_t screenH) {
+  // Coins are the commonest; extra lives and watches are rare.
+  constexpr EggKind KINDS[] = {
+      EggKind::Coin, EggKind::Coin, EggKind::Coin, EggKind::Coin,
+      EggKind::Coin, EggKind::Red,  EggKind::Red,  EggKind::Red,
+      EggKind::Blue, EggKind::Blue, EggKind::Green, EggKind::Watch};
+  const uint16_t slot =
+      LEVEL_MAX_SPECIALS + boss.drops++ % (SPECIAL_SLOTS - LEVEL_MAX_SPECIALS);
+  const float x = middle - EGG_SIZE / 2.0f;
+  float ground = surfaceBelow(x, EGG_SIZE, boss.y, 4.0f, screenH);
+  if (ground < 0) ground = boss.floor;
+  eggs[slot] = {EggState::Falling,
+                x,
+                boss.y,
+                0,
+                ground,
+                0,
+                false,
+                KINDS[random(sizeof(KINDS) / sizeof(KINDS[0]))]};
+}
+
+// Drops a tennis ball or cardboard box, unless enough are lying about.
+void bossDropItem(float middle) {
+  uint8_t lying = 0;
+  for (const auto& it : items) lying += it.state == ItemState::Free;
+  if (lying >= BOSS_MAX_ITEMS) return;
+  for (auto& it : items) {
+    if (it.state != ItemState::None) continue;
+    const ItemKind kind =
+        random(3) == 0 ? ItemKind::Cardboard : ItemKind::Ball;
+    const int16_t size = kind == ItemKind::Ball ? BALL_SIZE : CARDBOARD_SIZE;
+    it = {ItemState::Free, kind, middle - size / 2.0f, boss.y, 0, 0, false,
+          true};
+    return;
+  }
+}
+
+// A shower from under the owl, spread out: enemies, two pickups and something
+// to throw.
+void bossSummon(Gorilla* gorillas, int16_t screenH) {
+  constexpr float SPREAD = 28.0f;
+  const auto at = [&](int place) {
+    return constrain(boss.x + BOSS_W / 2.0f + place * SPREAD,
+                     boss.left + TILE, boss.right - TILE);
+  };
+  // Two at first, three once it has been hit twice.
+  const uint8_t enemies = boss.hits < 2 ? 2 : 3;
+  for (uint8_t i = 0; i < enemies; ++i) {
+    if (bossMinions(gorillas) >= BOSS_MAX_MINIONS) break;
+    bossDropEnemy(gorillas, at(i - 1), screenH);
+  }
+  bossDropPickup(at(-2), screenH);
+  bossDropPickup(at(2), screenH);
+  bossDropItem(at(0));
   audioPlayTone(311, 120);
 }
 
@@ -4788,9 +4859,12 @@ void bossDie(Gorilla* gorillas, float fromX) {
   audioPlayTone(1760, 400);
 }
 
-// A stomp or a thrown thing landed. Nothing happens while it is flickering.
-void bossHit(Gorilla* gorillas, uint32_t now, float fromX) {
+// A stomp or a thrown thing landed. Nothing happens while it is flickering. A
+// hit that does count sets stopped time going again.
+void bossHit(Gorilla* gorillas, Status& st, uint32_t now, float fromX) {
   if (now < boss.invulnUntil) return;
+  st.timeStopUntil = 0;
+  gTimeStopped = false;
   if (++boss.hits >= BOSS_HITS) {
     bossDie(gorillas, fromX);
     return;
@@ -4801,17 +4875,14 @@ void bossHit(Gorilla* gorillas, uint32_t now, float fromX) {
 }
 
 // Picks what comes after roaming.
-void bossAttack(const Player& p, const Gorilla* gorillas, float left,
-                float right) {
+void bossAttack(const Player& p, float left, float right) {
   enum class Attack : uint8_t { Swoop, Dive, Summon, Teleport };
-  constexpr Attack ORDER[] = {Attack::Swoop,    Attack::Dive, Attack::Summon,
-                              Attack::Teleport, Attack::Swoop, Attack::Summon,
-                              Attack::Dive};
-  Attack next = ORDER[boss.attack];
+  constexpr Attack ORDER[] = {
+      Attack::Summon,   Attack::Swoop,  Attack::Summon, Attack::Dive,
+      Attack::Teleport, Attack::Summon, Attack::Swoop,  Attack::Summon,
+      Attack::Dive};
+  const Attack next = ORDER[boss.attack];
   boss.attack = (boss.attack + 1) % (sizeof(ORDER) / sizeof(ORDER[0]));
-  if (next == Attack::Summon && bossMinions(gorillas) >= BOSS_MAX_MINIONS) {
-    next = Attack::Dive;
-  }
   // Swoops and summons start from the side away from the bird.
   const float farSide =
       p.x + PLAYER_W / 2.0f < (boss.left + boss.right) / 2.0f ? right : left;
@@ -4838,7 +4909,7 @@ void bossAttack(const Player& p, const Gorilla* gorillas, float left,
 // One tick of the owl's flying.
 void moveBoss(const Player& p, Gorilla* gorillas, int16_t screenH) {
   // It gets quicker with every hit.
-  const float haste = 1.0f + 0.2f * boss.hits;
+  const float haste = 1.0f + 0.12f * boss.hits;
   if (p.onGround) boss.floor = p.y;
   // Kept clear of the timers when the bird is near the top of the map.
   const float highest = max(50.0f + BOSS_H / 2, boss.floor - 154.0f);
@@ -4864,7 +4935,7 @@ void moveBoss(const Player& p, Gorilla* gorillas, int16_t screenH) {
       const float angle = boss.age * 0.04f * haste;
       bossFlyTo(left + (right - left) * (0.5f + 0.5f * sinf(angle)),
                 hover + 30.0f * sinf(2.0f * angle), 4.0f * haste);
-      if (--boss.timer == 0) bossAttack(p, gorillas, left, right);
+      if (--boss.timer == 0) bossAttack(p, left, right);
       break;
     }
     case BossState::LineUp:
@@ -4903,7 +4974,7 @@ void moveBoss(const Player& p, Gorilla* gorillas, int16_t screenH) {
       break;
     case BossState::Dive:
       if (bossFlyTo(boss.toX, boss.toY, 7.0f * haste)) {
-        bossEnter(BossState::Dazed, BOSS_DAZED_TICKS - 6 * boss.hits);
+        bossEnter(BossState::Dazed, BOSS_DAZED_TICKS - 4 * boss.hits);
         audioPlayTone(130, 100);
       }
       break;
@@ -4983,7 +5054,7 @@ bool updateBoss(Player& p, Gorilla* gorillas, Status& st, uint32_t now,
     it.thrown = false;
     it.vx = -it.vx * ITEM_BOUNCE;
     audioPlayTone(330, 40);
-    bossHit(gorillas, now, fromX);
+    bossHit(gorillas, st, now, fromX);
     if (!boss.active) return false;
   }
 
@@ -4994,9 +5065,8 @@ bool updateBoss(Player& p, Gorilla* gorillas, Status& st, uint32_t now,
   }
   if (cameDownOn(p, top + max(0.0f, prevY - boss.y))) {
     stompBounce(p, boss.y);
-    boss.graceUntil = now + BOSS_GRACE_MS;
-    bossHit(gorillas, now, p.x + PLAYER_W / 2.0f);
-  } else if (boss.state != BossState::Dazed && now >= boss.graceUntil) {
+    bossHit(gorillas, st, now, p.x + PLAYER_W / 2.0f);
+  } else if (boss.state != BossState::Dazed && now >= boss.invulnUntil) {
     hurtPlayer(p, st, now, boss.x + BOSS_W / 2.0f);
   }
   return false;

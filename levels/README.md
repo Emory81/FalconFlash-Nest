@@ -152,7 +152,8 @@ XXXXXXXXXXXX..XX
   `H` on two opposite sides always keeps it. An `H` directly under an `X` is drawn shaded, and so are the edges
   and corners of an `H` that border open sky.
 - **Golden eggs in the nest:** each golden egg you have collected on the
-  level shows up sitting in the goal nest. Infinity eggs don't.
+  level shows up sitting in the goal nest. Infinity eggs don't. One saved from an earlier finish
+  is silver in the level and already shows as collected at the top.
 - **Coins and green eggs:** touch one to take it. Coins are counted on screen
   with no total. A green egg gives an extra life. Coins come back when the area
   is loaded again; golden, infinity and green eggs already collected do not.

@@ -1217,6 +1217,8 @@ void drawScaled(TFT_eSPI& d, int16_t x, int16_t y, int16_t w, int16_t h,
 
 // Pixels of the 8-bit frame sprite, or null when drawing straight to the screen.
 uint8_t* gFrameBuffer = nullptr;
+// Without one, the buffer of the strip being drawn, holding rows from gClipTop.
+uint8_t* gStripBuffer = nullptr;
 
 // Unpack one row of the sky (RGB332) into `line`, sfbSkyWidth pixels long.
 void skyRow(int16_t y, uint8_t* line) {
@@ -1235,32 +1237,34 @@ void skyRow(int16_t y, uint8_t* line) {
 
 // The sky picture scrolled sideways by `offset`, wrapping, into an 8-bit frame
 // buffer as wide as the sky.
-void copySky(uint8_t* frame, int16_t offset, int16_t rows) {
+void copySky(uint8_t* frame, int16_t offset, int16_t rows, int16_t first = 0) {
   uint8_t line[sfbSkyWidth];
-  for (int16_t y = 0; y < rows && y < sfbSkyHeight; ++y) {
-    skyRow(y, line);
+  for (int16_t y = 0; y < rows && first + y < sfbSkyHeight; ++y) {
+    skyRow(first + y, line);
     uint8_t* const target = frame + y * sfbSkyWidth;
     memcpy(target, line + offset, sfbSkyWidth - offset);
     memcpy(target + sfbSkyWidth - offset, line, offset);
   }
 }
 
-// In the game the sky scrolls at a quarter of the camera speed. Without a frame
-// buffer it is a flat color.
+// In the game the sky scrolls at a quarter of the camera speed. It is copied
+// straight into the buffer being drawn: the whole frame, or one strip of it.
+// Without either, or without the picture, it is a flat color.
 void drawSky(TFT_eSPI& d, int16_t cameraX) {
-  if (gFrameBuffer == nullptr || d.width() != sfbSkyWidth) {
+  uint8_t* target = gFrameBuffer;
+  int16_t first = 0;
+  int16_t rows = d.height();
+  if (target == nullptr && gStripBuffer != nullptr) {
+    target = gStripBuffer;
+    first = gClipTop;
+    rows = min<int16_t>(gClipBottom, d.height()) - first;
+  }
+  if (target == nullptr || d.width() != sfbSkyWidth || sfbSkyRuns == nullptr ||
+      sfbSkyRows == nullptr) {
     d.fillRect(0, 0, d.width(), d.height(), SKY);
     return;
   }
-  if (sfbSkyRuns == nullptr || sfbSkyRows == nullptr) {
-    const uint8_t sky332 = static_cast<uint8_t>(((SKY >> 8) & 0xE0) |
-                                                ((SKY >> 3) & 0x1C) |
-                                                ((SKY >> 1) & 0x03));
-    memset(gFrameBuffer, sky332,
-           static_cast<size_t>(sfbSkyWidth) * static_cast<size_t>(d.height()));
-    return;
-  }
-  copySky(gFrameBuffer, (cameraX / 4) % sfbSkyWidth, d.height());
+  copySky(target, (cameraX / 4) % sfbSkyWidth, rows, first);
 }
 
 // Dirt / background tiles (the H cells of the map): drawn, never solid.
@@ -1275,6 +1279,42 @@ bool turfTile(int16_t col, int16_t row) {
   return plainTile(col, row) && !woodTile(col, row) && !lockTile(col, row);
 }
 
+// True if any of the row is in the part of the screen being drawn.
+bool rowShows(TFT_eSPI& d, int16_t row, int16_t screenH) {
+  const int16_t y = rowTop(row, screenH) - gCameraY;
+  return y + TILE > max<int16_t>(gClipTop, 0) &&
+         y < min<int16_t>(gClipBottom, d.height());
+}
+
+// Where the boxes on screen are, for drawing: bit r of column gBoxFirst + i is
+// set if an intact box stands in row r. Made once by drawGround, so that no tile
+// has to search every box of a large level.
+constexpr int16_t BOX_MASK_COLS = 320 / TILE + 4;
+uint32_t gBoxMask[BOX_MASK_COLS];
+int16_t gBoxFirst = 0;
+
+void maskBoxes(int16_t cameraX, int16_t screenH) {
+  memset(gBoxMask, 0, sizeof(gBoxMask));
+  gBoxFirst = cameraX / TILE - 1;
+  for (const auto& b : boxes) {
+    if (b.broken || b.kind == BoxKind::Nest || b.x % TILE != 0 ||
+        (screenH - b.y) % TILE != 0) {
+      continue;
+    }
+    const int col = b.x / TILE - gBoxFirst;
+    const int row = (screenH - b.y) / TILE - 1;
+    if (col >= 0 && col < BOX_MASK_COLS && row >= 0 && row < 32) {
+      gBoxMask[col] |= 1u << row;
+    }
+  }
+}
+
+bool boxShown(int16_t col, int16_t row) {
+  const int i = col - gBoxFirst;
+  return i >= 0 && i < BOX_MASK_COLS && row >= 0 && row < 32 &&
+         ((gBoxMask[i] >> row) & 1u);
+}
+
 // Draw every tile of one layer with a single flat tile (the game is plain 2D).
 void drawLayer(TFT_eSPI& d, bool (*solid)(int16_t, int16_t), const uint16_t* tile,
                int16_t cameraX, int16_t screenH) {
@@ -1282,7 +1322,7 @@ void drawLayer(TFT_eSPI& d, bool (*solid)(int16_t, int16_t), const uint16_t* til
   const int16_t last = min<int16_t>(level->tiles - 1, (cameraX + d.width()) / TILE);
   for (int16_t col = first; col <= last; ++col) {
     for (int16_t row = 0; row < MAX_ROWS; ++row) {
-      if (!solid(col, row)) continue;
+      if (!rowShows(d, row, screenH) || !solid(col, row)) continue;
       drawScaled(d, col * TILE - cameraX, rowTop(row, screenH), 16, 16, tile,
                  false, TILE, SCALE);
     }
@@ -1456,7 +1496,7 @@ void drawGrassLayer(TFT_eSPI& d, bool (*same)(int16_t, int16_t),
   uint16_t joined[16 * 16];
   for (int16_t col = first; col <= last; ++col) {
     for (int16_t row = 0; row < MAX_ROWS; ++row) {
-      if (!same(col, row)) continue;
+      if (!rowShows(d, row, screenH) || !same(col, row)) continue;
       const uint8_t joins = (same(col, row + 1) ? JOIN_UP : 0) |
                             (same(col, row - 1) ? JOIN_DOWN : 0) |
                             (same(col - 1, row) ? JOIN_LEFT : 0) |
@@ -1476,13 +1516,7 @@ bool coveredAbove(int16_t col, int16_t row, int16_t screenH) {
       (arrowAt(col, row + 1) != ARROW_NONE && !yellowTile(col, row + 1))) {
     return true;
   }
-  for (const auto& b : boxes) {
-    if (!b.broken && b.kind != BoxKind::Nest && b.x == col * TILE &&
-        b.y + b.h == rowTop(row, screenH)) {
-      return true;
-    }
-  }
-  return false;
+  return boxShown(col, row + 1);
 }
 
 // True while the level being played is a sublevel, not one of the main maps.
@@ -1498,13 +1532,11 @@ bool grassTile(int16_t col, int16_t row) {
   return turfTile(col, row) || yellowTile(col, row);
 }
 
-bool boxAt(int16_t col, int16_t row, int16_t screenH);
-
 // Nothing at all is there: the sky shows.
 bool skyTile(int16_t col, int16_t row, int16_t screenH) {
   if (col < 0 || col >= level->tiles || row < 0) return false;
   return !solidTile(col, row) && !decorTile(col, row) &&
-         !boxAt(col, row, screenH);
+         !boxShown(col, row);
 }
 
 // Darken a background tile along the edges and corners that meet the sky. If
@@ -1560,6 +1592,7 @@ void drawGround(TFT_eSPI& d, int16_t cameraX, int16_t screenH) {
   // In sublevels the X ground is cloud, so is the H background, and the
   // direction blocks are the white ones.
   const bool cloud = inSkyLevel();
+  maskBoxes(cameraX, screenH);
   drawLayer(d, decorTile, cloud ? sfbCloudBackground : sfbDirt, cameraX,
             screenH);  // dirt / background
   drawGrassLayer(d, turfTile, cloud ? sfbCloud : sfbGrass, cameraX, screenH);
@@ -1579,6 +1612,7 @@ void drawGround(TFT_eSPI& d, int16_t cameraX, int16_t screenH) {
     for (int16_t row = 0; row < MAX_ROWS; ++row) {
       // Black outline on the sides and bottom of a grass tile that are not
       // touching another grass tile; the top only where something covers it.
+      if (!rowShows(d, row, screenH)) continue;
       const bool yellow = yellowTile(col, row);
       if (woodTile(col, row) || lockTile(col, row)) {
         continue;  // drawn afterwards
@@ -1745,6 +1779,50 @@ void darkenTile(const uint16_t* art, uint16_t* out) {
 void drawGlowingEgg(TFT_eSPI& d, int16_t x, int16_t top, const uint16_t* art,
                     uint16_t glow);
 
+// Golden eggs of this level saved by an earlier finish, counted over all its
+// areas like the ones at the top of the screen. Those show silver in the level.
+uint8_t gSavedGolds = 0;
+uint16_t gSilverEgg[TILE * TILE];
+
+// The golden egg picture with its color taken out.
+void makeSilverEgg() {
+  if (sfbGoldEgg == nullptr) return;
+  for (int i = 0; i < TILE * TILE; ++i) {
+    const uint16_t color = pgm_read_word(&sfbGoldEgg[i]);
+    if (color == SFB_TRANSPARENT) {
+      gSilverEgg[i] = color;
+      continue;
+    }
+    // Brightness, 0 to 63.
+    const uint16_t light = ((color >> 11) * 2 * 3 + ((color >> 5) & 0x3F) * 6 +
+                            (color & 0x1F) * 2) /
+                           10;
+    gSilverEgg[i] = ((light >> 1) << 11) | (light << 5) |
+                    min<uint16_t>(31, (light >> 1) + 2);  // a little blue
+  }
+}
+
+// True if golden egg `i` of the area being played was saved before.
+bool goldSaved(uint8_t i) {
+  const int area = areaNow();
+  int place = i;
+  for (const Level& main : LEVELS) {
+    if (area == 0 || level < main.subs || level >= main.subs + main.subCount) {
+      continue;
+    }
+    place += main.goldCount;
+    for (int before = 0; before < area - 1; ++before) {
+      place += main.subs[before].goldCount;
+    }
+    break;
+  }
+  return place < 8 && ((gSavedGolds >> place) & 1);
+}
+
+const uint16_t* goldArt(uint8_t i) {
+  return goldSaved(i) ? gSilverEgg : sfbGoldEgg;
+}
+
 void drawBoxesAndEggs(TFT_eSPI& d, int16_t cameraX) {
   const int16_t screenW = d.width();
   // Eggs first: one pushing out of a box is covered by the box art.
@@ -1755,12 +1833,13 @@ void drawBoxesAndEggs(TFT_eSPI& d, int16_t cameraX) {
     if (e.state == EggState::Idle &&
         (e.kind == EggKind::Gold || e.kind == EggKind::Infinity)) {
       const bool gold = e.kind == EggKind::Gold;
+      const bool silver = gold && goldSaved(e.timer);
       drawGlowingEgg(d, ex, static_cast<int16_t>(e.y) - EGG_SIZE,
-                     gold ? sfbGoldEgg : sfbInfinityEgg,
-                     gold ? 0xFFE0 : TFT_WHITE);
+                     gold ? goldArt(e.timer) : sfbInfinityEgg,
+                     gold && !silver ? 0xFFE0 : TFT_WHITE);
       continue;
     }
-    const uint16_t* art = e.kind == EggKind::Gold       ? sfbGoldEgg
+    const uint16_t* art = e.kind == EggKind::Gold       ? goldArt(e.timer)
                           : e.kind == EggKind::Infinity ? sfbInfinityEgg
                           : e.kind == EggKind::Blue     ? sfbBlueEgg
                           : e.kind == EggKind::Green ? sfbGreenEgg
@@ -1851,8 +1930,8 @@ void drawGoldEggs(TFT_eSPI& d, int16_t cameraX, int16_t screenH) {
     if (goldTaken[i]) continue;
     const int16_t x = level->golds[i][0] * TILE - cameraX;
     if (x + EGG_SIZE + 8 < 0 || x - 8 > d.width()) continue;
-    drawGlowingEgg(d, x, rowTop(level->golds[i][1], screenH), sfbGoldEgg,
-                   0xFFE0);
+    drawGlowingEgg(d, x, rowTop(level->golds[i][1], screenH), goldArt(i),
+                   goldSaved(i) ? TFT_WHITE : 0xFFE0);
   }
   for (uint8_t i = 0; i < level->infinityCount; ++i) {
     if (infinityTaken[i]) continue;
@@ -6066,6 +6145,9 @@ void runSuperFlashyBirds(TFT_eSPI& display) {
 
   gFrameBuffer =
       fullFrame ? static_cast<uint8_t*>(frame.getPointer()) : nullptr;
+  gStripBuffer = !fullFrame && frame.created()
+                     ? static_cast<uint8_t*>(frame.getPointer())
+                     : nullptr;
 
   const int startLevel = chooseLevel(display);
   waitForButtonRelease();  // the press that chose it is not a jump
@@ -6105,6 +6187,8 @@ void runSuperFlashyBirds(TFT_eSPI& display) {
   // The times to beat (0: none yet), read from storage as a level starts.
   bool unusedNewBest = false;
   uint32_t levelBest = savedLevelTime(levelIndex);
+  gSavedGolds = savedGolds(levelIndex);
+  makeSilverEgg();
   uint32_t runBest = bestRunTime(0, unusedNewBest);
   uint32_t lastDirectionHeld = 0;
   uint32_t jumpBufferUntil = 0;
@@ -6621,7 +6705,8 @@ void runSuperFlashyBirds(TFT_eSPI& display) {
     visualSink += constrain(sinkTarget - visualSink, -3.0f, 3.0f);
     // Which of the level's golden eggs are collected, over all its areas.
     uint8_t goldSlots = 0;
-    const uint8_t goldMask = goldsGot(LEVELS[levelIndex], goldSlots);
+    const uint8_t goldMask =
+        goldsGot(LEVELS[levelIndex], goldSlots) | gSavedGolds;
     const Hud hud = {
         exitHeld, pauseHeld,
         levelBest == 0 || levelMs < levelBest,
@@ -6749,6 +6834,7 @@ void runSuperFlashyBirds(TFT_eSPI& display) {
       lastDirectionHeld = 0;
       level = &LEVELS[levelIndex];
       levelBest = savedLevelTime(levelIndex);
+      gSavedGolds = savedGolds(levelIndex);
       runBest = bestRunTime(0, unusedNewBest);
       worldH = level->rows * TILE;
       inSublevel = false;
@@ -6772,6 +6858,7 @@ void runSuperFlashyBirds(TFT_eSPI& display) {
   audioEnd();
   frame.deleteSprite();
   gFrameBuffer = nullptr;
+  gStripBuffer = nullptr;
   art.release();
   waitForButtonRelease();
 }

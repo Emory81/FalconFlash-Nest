@@ -2,9 +2,10 @@
 
 Each level is a plain text file in this folder: `level1.txt`, `level2.txt`, ...
 The game plays them in order (natural order, so `level10.txt` comes after
-`level9.txt`) and loops back to level 1 after the last one. A level select
-screen comes first (buttons 1 and 4 move, 3 plays, 2 leaves); a run started
-past level 1 does not count for the best time.
+`level9.txt`) and loops back to level 1 after the last one. Once level 5 has
+been finished, a level select screen comes first (buttons 1 and 4 move, 3
+plays, 2 leaves), with level 6 shown as a star; a run started past level 1
+does not count for the best time. A run has 5 lives.
 
 Reaching a nest shows the level's results. Button 1 redoes the level (hearts,
 lives and coins go back to how it began, and the total time runs on), 2

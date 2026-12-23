@@ -473,7 +473,7 @@ constexpr uint32_t BOOST_MS = 20000;  // speed boost
 constexpr float BOOST_SPEED_FACTOR = 1.3f;
 constexpr float RAT_SPEED = 1.5f;
 constexpr int PLAYER_MAX_HP = 3;
-constexpr int START_LIVES = 10;
+constexpr int START_LIVES = 5;
 constexpr uint16_t COINS_PER_LIFE = 100;
 constexpr uint32_t INVULN_MS = 1500;
 constexpr float HURT_KNOCKBACK = 3.5f;
@@ -5254,23 +5254,6 @@ void pixelate(uint8_t* frame, int16_t w, int16_t rows, int16_t top,
   }
 }
 
-// Big centered message over the game (game over).
-void drawBanner(TFT_eSPI& d, const char* line1, const char* line2,
-                const char* line3) {
-  const int16_t w = d.width() - 40;
-  const int16_t y = d.height() / 2 - 32;
-  d.fillRoundRect(20, y, w, 64, 6, TFT_BLACK);
-  d.drawRoundRect(20, y, w, 64, 6, TFT_YELLOW);
-  d.setTextDatum(MC_DATUM);
-  d.setTextFont(2);
-  d.setTextSize(1);
-  d.setTextColor(TFT_YELLOW, TFT_BLACK);
-  d.drawString(line1, d.width() / 2, y + 14);
-  d.setTextColor(TFT_WHITE, TFT_BLACK);
-  d.drawString(line2, d.width() / 2, y + 32);
-  d.drawString(line3, d.width() / 2, y + 50);
-}
-
 // Add what has been collected in the area being played to the level's record.
 void recordEggs(const Level& main) {
   const int area = level == &main ? 0 : 1 + static_cast<int>(level - main.subs);
@@ -5422,8 +5405,68 @@ Button waitForChoice() {
   return choice;
 }
 
+// Running out of lives. It stays until a button is pressed.
+void showGameOver(TFT_eSPI& d) {
+  gCameraY = 0;
+  gClipTop = 0;
+  gClipBottom = d.height();
+  d.fillScreen(TFT_BLACK);
+  d.setTextFont(1);
+  d.setTextDatum(MC_DATUM);
+  d.setTextSize(4);
+  d.setTextColor(TFT_RED, TFT_BLACK);
+  d.drawString("GAME OVER", d.width() / 2, 50);
+  // The bird's face, as on the death screen.
+  drawScaled(d, d.width() / 2 - 40, 90, 16, 12, sfbBird, false, 60, 5);
+  d.setTextSize(2);
+  d.setTextColor(TFT_WHITE, TFT_BLACK);
+  d.drawString("Out of lives", d.width() / 2, 172);
+  d.setTextSize(1);
+  d.drawString("Press any button to start over", d.width() / 2,
+               d.height() - 30);
+  waitForChoice();
+}
+
 // ---- Level select -----------------------------------------------------------
-// Shown on the way in. BTN1 and BTN4 move, BTN3 plays, BTN2 goes back to the
+// The select screen opens up once this many levels have been finished.
+constexpr uint8_t SELECT_AFTER = 5;
+constexpr uint8_t STAR_LEVEL = 5;  // its place in LEVELS: shown as a star
+constexpr const char* SELECT_KEY = "select";
+
+bool selectUnlocked() {
+  Preferences preferences;
+  preferences.begin(SAVE_SPACE, false);
+  const bool unlocked = preferences.getBool(SELECT_KEY, false);
+  preferences.end();
+  return unlocked;
+}
+
+void unlockSelect() {
+  if (selectUnlocked()) return;
+  Preferences preferences;
+  preferences.begin(SAVE_SPACE, false);
+  preferences.putBool(SELECT_KEY, true);
+  preferences.end();
+}
+
+// A five-pointed star centered on (x, y).
+void drawStar(TFT_eSPI& d, int16_t x, int16_t y, int16_t radius,
+              uint16_t color) {
+  int16_t px[10];
+  int16_t py[10];
+  for (int i = 0; i < 10; ++i) {
+    const float angle = PI * i / 5.0f - PI / 2.0f;  // the first points up
+    const float reach = i % 2 == 0 ? radius : radius * 0.45f;
+    px[i] = x + lroundf(cosf(angle) * reach);
+    py[i] = y + lroundf(sinf(angle) * reach);
+  }
+  for (int i = 0; i < 10; ++i) {
+    d.fillTriangle(x, y, px[i], py[i], px[(i + 1) % 10], py[(i + 1) % 10],
+                   color);
+  }
+}
+
+// Shown on the way in, once unlocked. BTN1 and BTN4 move, BTN3 plays, BTN2 goes back to the
 // menu. Returns the level's place in LEVELS, or -1 to leave.
 int chooseLevel(TFT_eSPI& d) {
   constexpr uint16_t BACK = 0x0008;  // dark blue
@@ -5458,7 +5501,11 @@ int chooseLevel(TFT_eSPI& d) {
       char number[4];
       snprintf(number, sizeof(number), "%d", i + 1);
       const bool hasBoss = LEVELS[i].bossCol >= 0;
-      d.drawString(number, x + SIZE / 2, y + SIZE / 2 - (hasBoss ? 6 : 0));
+      if (i == STAR_LEVEL) {
+        drawStar(d, x + SIZE / 2, y + SIZE / 2 + 1, 18, ink);
+      } else {
+        d.drawString(number, x + SIZE / 2, y + SIZE / 2 - (hasBoss ? 6 : 0));
+      }
       if (hasBoss) {
         d.setTextSize(1);
         d.drawString("BOSS", x + SIZE / 2, y + SIZE - 10);
@@ -5675,7 +5722,7 @@ void runSuperFlashyBirds(TFT_eSPI& display) {
   gFrameBuffer =
       fullFrame ? static_cast<uint8_t*>(frame.getPointer()) : nullptr;
 
-  const int startLevel = chooseLevel(display);
+  const int startLevel = selectUnlocked() ? chooseLevel(display) : 0;
   waitForButtonRelease();  // the press that chose it is not a jump
   // Only a run from level 1 can set a best time.
   bool fullRun = startLevel == 0;
@@ -6228,9 +6275,6 @@ void runSuperFlashyBirds(TFT_eSPI& display) {
 
     const auto drawScene = [&](TFT_eSPI& target) {
       drawFrame(target, p, gorillas, cameraX, cameraY, worldH, hud);
-      if (gameOver) {
-        drawBanner(target, "Game over", "Out of lives", "Back to level 1");
-      }
     };
     if (fullFrame) {
       gClipTop = 0;
@@ -6261,8 +6305,9 @@ void runSuperFlashyBirds(TFT_eSPI& display) {
       audioPlayTone(gameOver ? 160 : 1320, gameOver ? 300 : 80);
       Button choice = Button::None;
       if (gameOver) {
-        delay(1800);
+        showGameOver(display);
       } else {
+        if (levelIndex + 1 >= SELECT_AFTER) unlockSelect();
         delay(600);  // a moment on the nest first
         drawLevelEnd(display, LEVELS[levelIndex], levelIndex + 1,
                      levelIndex + 1 == LEVEL_COUNT, levelMs, totalMs,

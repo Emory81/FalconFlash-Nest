@@ -474,6 +474,9 @@ constexpr float BOOST_SPEED_FACTOR = 1.3f;
 constexpr float RAT_SPEED = 1.5f;
 constexpr int PLAYER_MAX_HP = 3;
 constexpr int START_LIVES = 5;
+// The secret level's place in LEVELS. It opens once every golden egg in the
+// levels before it has been collected, and is shown as a star.
+constexpr uint8_t STAR_LEVEL = 5;
 constexpr uint16_t COINS_PER_LIFE = 100;
 constexpr uint32_t INVULN_MS = 1500;
 constexpr float HURT_KNOCKBACK = 3.5f;
@@ -2027,6 +2030,44 @@ void drawBlast(TFT_eSPI& d, const Blast& b, int16_t cameraX) {
              static_cast<int16_t>(b.y) - 8, 16, 16, turned, false, 16, 1);
 }
 
+// What the gorilla in the secret level's sublevel has to say, in a bubble over
+// its head while the bird is near.
+void drawGorillaSpeech(TFT_eSPI& d, const Player& p, const Gorilla* gorillas,
+                       int16_t cameraX) {
+  if (LEVEL_COUNT <= STAR_LEVEL) return;
+  const Level& main = LEVELS[STAR_LEVEL];
+  if (level < main.subs || level >= main.subs + main.subCount) return;
+  constexpr const char* LINES[] = {
+      "Thank you for saving me", "but the princes--Wait,",
+      "wrong game! Your eggs are", "in another nest..."};
+  constexpr int16_t W = 25 * 6 + 8;  // the longest line in the 6 px font
+  constexpr int16_t H = 4 * 10 + 6;
+  for (uint8_t i = 0; i < MAX_GORILLAS; ++i) {
+    const Gorilla& g = gorillas[i];
+    if (!g.alive || fabsf(p.x - g.x) > 7 * TILE ||
+        fabsf(p.y - g.y) > 5 * TILE) {
+      continue;
+    }
+    const int16_t middle =
+        static_cast<int16_t>(g.x) + GORILLA_W / 2 - cameraX;
+    const int16_t head = static_cast<int16_t>(g.y) - GORILLA_H - gCameraY;
+    const int16_t left = constrain(middle - W / 2, 2, d.width() - W - 2);
+    const int16_t top = max<int16_t>(30, head - H - 8);  // under the HUD
+    d.fillRoundRect(left, top, W, H, 5, TFT_WHITE);
+    d.drawRoundRect(left, top, W, H, 5, TFT_BLACK);
+    d.fillTriangle(middle - 4, top + H - 1, middle + 4, top + H - 1, middle,
+                   top + H + 5, TFT_WHITE);
+    d.setTextFont(1);
+    d.setTextSize(1);
+    d.setTextDatum(TC_DATUM);
+    d.setTextColor(TFT_BLACK, TFT_WHITE);
+    for (int line = 0; line < 4; ++line) {
+      d.drawString(LINES[line], left + W / 2, top + 4 + 10 * line);
+    }
+    return;
+  }
+}
+
 void drawFrame(TFT_eSPI& d, const Player& p, const Gorilla* gorillas,
                int16_t cameraX, int16_t cameraY, int16_t screenH,
                const Hud& hud) {
@@ -2214,6 +2255,8 @@ void drawFrame(TFT_eSPI& d, const Player& p, const Gorilla* gorillas,
              static_cast<int16_t>(p.x) - cameraX + (p.facingRight ? -6 : 7),
              static_cast<int16_t>(p.y) - (p.ducking ? 7 : 9), !p.facingRight);
   }
+
+  drawGorillaSpeech(d, p, gorillas, cameraX);
 
   // Hearts (top right) and powerup timers (top left).
   for (int i = 0; i < PLAYER_MAX_HP; ++i) {
@@ -5283,6 +5326,58 @@ uint32_t bestRunTime(uint32_t finishedMs, bool& newBest) {
   return best;
 }
 
+// Which of a level's golden eggs this attempt has collected, over all its
+// areas: bit i is the i-th, main map first. `total` is how many there are.
+uint8_t goldsGot(const Level& main, uint8_t& total) {
+  uint8_t got = 0;
+  total = 0;
+  for (uint8_t area = 0; area <= main.subCount && area < AREA_MAX; ++area) {
+    const Level& map = area == 0 ? main : main.subs[area - 1];
+    for (uint8_t i = 0; i < map.goldCount && total < 8; ++i, ++total) {
+      if ((goldGot[area] >> i) & 1) got |= 1 << total;
+    }
+  }
+  return got;
+}
+
+// The golden eggs of LEVELS[index] collected in any run that finished it.
+uint8_t savedGolds(uint8_t index) {
+  char key[8];
+  snprintf(key, sizeof(key), "gold%u", index);
+  Preferences preferences;
+  preferences.begin(SAVE_SPACE, false);
+  const uint8_t got = preferences.getUChar(key, 0);
+  preferences.end();
+  return got;
+}
+
+// Adds what was collected to the saved record, as the level is finished.
+void saveGolds(uint8_t index) {
+  uint8_t total = 0;
+  const uint8_t before = savedGolds(index);
+  const uint8_t after = before | goldsGot(LEVELS[index], total);
+  if (after == before) return;
+  char key[8];
+  snprintf(key, sizeof(key), "gold%u", index);
+  Preferences preferences;
+  preferences.begin(SAVE_SPACE, false);
+  preferences.putUChar(key, after);
+  preferences.end();
+}
+
+// How many levels can be played: the secret one only once it has been earned.
+uint8_t levelsOpen() {
+  if (LEVEL_COUNT <= STAR_LEVEL) return LEVEL_COUNT;
+  for (uint8_t i = 0; i < STAR_LEVEL; ++i) {
+    uint8_t total = 0;
+    goldsGot(LEVELS[i], total);
+    if ((savedGolds(i) & ((1 << total) - 1)) != (1 << total) - 1) {
+      return STAR_LEVEL;
+    }
+  }
+  return LEVEL_COUNT;
+}
+
 // Drawn straight to the screen: it does not move.
 void drawLevelEnd(TFT_eSPI& d, const Level& main, uint8_t number, bool last,
                   uint32_t levelMs, uint32_t totalMs, int lives,
@@ -5324,7 +5419,7 @@ void drawLevelEnd(TFT_eSPI& d, const Level& main, uint8_t number, bool last,
   formatTime(text, sizeof(text), totalMs);
   row("Total time", text, TFT_WHITE);
   bool newBest = false;
-  const uint32_t best = bestRunTime(last && fullRun ? totalMs : 0, newBest);
+  const uint32_t best = bestRunTime(number == STAR_LEVEL && fullRun ? totalMs : 0, newBest);
   if (best > 0) {
     formatTime(text, sizeof(text), best);
   } else {
@@ -5335,13 +5430,9 @@ void drawLevelEnd(TFT_eSPI& d, const Level& main, uint8_t number, bool last,
 
   // Golden eggs: every one in the level, dark if it was missed.
   uint8_t golds = 0;
-  uint16_t got = 0;  // bit i: the i-th egg shown has been collected
+  const uint8_t got = goldsGot(main, golds);
   uint16_t infinities = 0;
   for (uint8_t area = 0; area <= main.subCount && area < AREA_MAX; ++area) {
-    const Level& map = area == 0 ? main : main.subs[area - 1];
-    for (uint8_t i = 0; i < map.goldCount && golds < 8; ++i, ++golds) {
-      if ((goldGot[area] >> i) & 1) got |= 1 << golds;
-    }
     infinities += infinityGot[area];
   }
   uint16_t dark[EGG_SIZE * EGG_SIZE];
@@ -5430,7 +5521,6 @@ void showGameOver(TFT_eSPI& d) {
 // ---- Level select -----------------------------------------------------------
 // The select screen opens up once this many levels have been finished.
 constexpr uint8_t SELECT_AFTER = 5;
-constexpr uint8_t STAR_LEVEL = 5;  // its place in LEVELS: shown as a star
 constexpr const char* SELECT_KEY = "select";
 
 bool selectUnlocked() {
@@ -5474,6 +5564,12 @@ int chooseLevel(TFT_eSPI& d) {
   constexpr int16_t SIZE = 48;
   constexpr int16_t STEP = 58;
   int picked = 0;
+  const uint8_t open = levelsOpen();
+  gCameraY = 0;
+  gClipTop = 0;
+  gClipBottom = d.height();
+  uint16_t dark[EGG_SIZE * EGG_SIZE];
+  if (sfbGoldEgg != nullptr) darkenTile(sfbGoldEgg, dark);
   waitForButtonRelease();  // the press that opened the game does not count
   readButtonEvent();
   d.fillScreen(BACK);
@@ -5486,12 +5582,16 @@ int chooseLevel(TFT_eSPI& d) {
   d.setTextColor(TFT_WHITE, BACK);
   d.drawString("1: previous  4: next  3: play  2: menu", d.width() / 2,
                d.height() - 16);
+  if (open < LEVEL_COUNT) {
+    d.drawString("Find every golden egg to open the star", d.width() / 2,
+                 d.height() - 30);
+  }
   while (true) {
     for (int i = 0; i < LEVEL_COUNT; ++i) {
       const int inRow = min<int>(PER_ROW, LEVEL_COUNT - i / PER_ROW * PER_ROW);
       const int16_t x = (d.width() - inRow * STEP + STEP - SIZE) / 2 +
                         (i % PER_ROW) * STEP;
-      const int16_t y = 60 + i / PER_ROW * STEP;
+      const int16_t y = 48 + i / PER_ROW * (SIZE + 26);
       const uint16_t fill = i == picked ? TFT_YELLOW : 0x4208;
       const uint16_t ink = i == picked ? TFT_BLACK : TFT_WHITE;
       d.fillRoundRect(x, y, SIZE, SIZE, 6, fill);
@@ -5502,13 +5602,23 @@ int chooseLevel(TFT_eSPI& d) {
       snprintf(number, sizeof(number), "%d", i + 1);
       const bool hasBoss = LEVELS[i].bossCol >= 0;
       if (i == STAR_LEVEL) {
-        drawStar(d, x + SIZE / 2, y + SIZE / 2 + 1, 18, ink);
+        drawStar(d, x + SIZE / 2, y + SIZE / 2 + 1, 18,
+                 i < open ? ink : 0x2104);  // dim while locked
       } else {
         d.drawString(number, x + SIZE / 2, y + SIZE / 2 - (hasBoss ? 6 : 0));
       }
       if (hasBoss) {
         d.setTextSize(1);
         d.drawString("BOSS", x + SIZE / 2, y + SIZE - 10);
+      }
+      // Its golden eggs below, dark until collected, as during play.
+      uint8_t total = 0;
+      goldsGot(LEVELS[i], total);
+      const uint8_t saved = savedGolds(i);
+      for (uint8_t egg = 0; egg < total && sfbGoldEgg != nullptr; ++egg) {
+        drawScaled(d, x + SIZE / 2 - (15 * total + 1) / 2 + 15 * egg,
+                   y + SIZE + 3, 16, 16,
+                   (saved >> egg) & 1 ? sfbGoldEgg : dark, false, EGG_SIZE, 1);
       }
     }
     Button choice = Button::None;
@@ -5520,8 +5630,13 @@ int chooseLevel(TFT_eSPI& d) {
       picked = (picked + LEVEL_COUNT - 1) % LEVEL_COUNT;
     } else if (choice == Button::Button4) {
       picked = (picked + 1) % LEVEL_COUNT;
+    } else if (choice != Button::Button3) {
+      return -1;
+    } else if (picked < open) {
+      return picked;
     } else {
-      return choice == Button::Button3 ? picked : -1;
+      audioPlayTone(180, 120);  // still locked
+      continue;
     }
     audioPlayTone(880, 30);
   }
@@ -6308,9 +6423,10 @@ void runSuperFlashyBirds(TFT_eSPI& display) {
         showGameOver(display);
       } else {
         if (levelIndex + 1 >= SELECT_AFTER) unlockSelect();
+        saveGolds(levelIndex);
         delay(600);  // a moment on the nest first
         drawLevelEnd(display, LEVELS[levelIndex], levelIndex + 1,
-                     levelIndex + 1 == LEVEL_COUNT, levelMs, totalMs,
+                     levelIndex + 1 >= levelsOpen(), levelMs, totalMs,
                      status.lives, fullRun);
         choice = waitForChoice();
         if (choice == Button::Button3) break;  // leave the game
@@ -6330,7 +6446,7 @@ void runSuperFlashyBirds(TFT_eSPI& display) {
         status.lives = startLives;
         coinCount = startCoins;
       } else {
-        levelIndex = (levelIndex + 1) % LEVEL_COUNT;
+        levelIndex = (levelIndex + 1) % levelsOpen();
         if (levelIndex == 0) {  // a new run
           totalMs = 0;
           fullRun = true;

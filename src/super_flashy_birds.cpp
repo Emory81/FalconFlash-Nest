@@ -68,6 +68,8 @@ int16_t worldW() { return level->tiles * TILE; }
 constexpr uint16_t SKY = 0x5DFF;
 
 constexpr uint32_t FRAME_MS = 30;
+constexpr uint8_t MAX_SKIPPED = 2;    // ticks in a row without drawing
+constexpr uint32_t MAX_CATCH_UP = 4;  // ticks owed before they are dropped
 constexpr uint32_t DOUBLE_PRESS_MS = 750;
 constexpr uint32_t RUN_HOLD_MS = 1000;  // holding a direction starts a run
 constexpr uint32_t MOMENTUM_GRACE_MS = 350;
@@ -1967,6 +1969,7 @@ struct Hud {
   uint32_t pauseHeldMs;
   bool levelRecord;  // the level time would be a new best
   bool totalRecord;  // and the run's total would be
+  bool fullRun;      // the run began at level 1, so its total is shown
   uint32_t speedLeftMs;
   int hp;
   int lives;
@@ -2452,7 +2455,7 @@ void drawFrame(TFT_eSPI& d, const Player& p, const Gorilla* gorillas,
     d.setTextFont(1);
     d.setTextSize(1);
     d.setTextDatum(TL_DATUM);
-    d.setTextColor(hud.lives >= 3   ? TFT_GREEN
+    d.setTextColor(hud.lives >= 3   ? 0x04A0  // a darker green
                    : hud.lives == 2 ? TFT_YELLOW
                                     : TFT_RED);
     d.drawString(livesText, 23, 5);
@@ -2469,8 +2472,8 @@ void drawFrame(TFT_eSPI& d, const Player& p, const Gorilla* gorillas,
     d.fillRect(6, barY + 12, 38 * hud.timeLeftMs / BOOST_MS, 4, TFT_YELLOW);
   }
 
-  // Timers (top center): this level, and the whole run. A time is green while
-  // it would still be a new best.
+  // Timers (top center): this level, and the whole run if it began at level 1.
+  // A time is green while it would still be a new best.
   {
     char level[16], total[16];
     formatTime(level, sizeof(level), hud.levelMs);
@@ -2483,12 +2486,13 @@ void drawFrame(TFT_eSPI& d, const Player& p, const Gorilla* gorillas,
     d.setTextSize(1);
     d.setTextDatum(TL_DATUM);
     int16_t w = 6;
-    for (const char* part : parts) w += d.textWidth(part);
+    const int shown = hud.fullRun ? 4 : 2;  // without the total, or with
+    for (int i = 0; i < shown; ++i) w += d.textWidth(parts[i]);
     int16_t x = d.width() / 2 - w / 2;
     d.fillRect(x, 2, w, 12, TFT_BLACK);
     d.drawRect(x - 1, 1, w + 2, 14, TFT_WHITE);
     x += 3;
-    for (int i = 0; i < 4; ++i) {
+    for (int i = 0; i < shown; ++i) {
       d.setTextColor(colors[i], TFT_BLACK);
       d.drawString(parts[i], x, 4);
       x += d.textWidth(parts[i]);
@@ -5633,23 +5637,25 @@ void drawLevelEnd(TFT_eSPI& d, const Level& main, uint8_t number, bool last,
   // This level's time has been saved by now, so it is the best if it matches.
   row("Level time", text,
       levelMs <= savedLevelTime(number - 1) ? TFT_GREEN : TFT_WHITE);
-  formatTime(text, sizeof(text), totalMs);
-  const int16_t totalY = y;
-  row("Total time", text, TFT_WHITE);
-  bool newBest = false;
-  const uint32_t best = bestRunTime(number == STAR_LEVEL && fullRun ? totalMs : 0, newBest);
-  if (newBest) {  // the total set it: show that one in green too
-    d.setTextDatum(TR_DATUM);
-    d.setTextColor(TFT_GREEN, BACK);
-    d.drawString(text, right, totalY);
+  if (fullRun) {  // the run's total, and the best there has been
+    formatTime(text, sizeof(text), totalMs);
+    const int16_t totalY = y;
+    row("Total time", text, TFT_WHITE);
+    bool newBest = false;
+    const uint32_t best = bestRunTime(number == STAR_LEVEL && fullRun ? totalMs : 0, newBest);
+    if (newBest) {  // the total set it: show that one in green too
+      d.setTextDatum(TR_DATUM);
+      d.setTextColor(TFT_GREEN, BACK);
+      d.drawString(text, right, totalY);
+    }
+    if (best > 0) {
+      formatTime(text, sizeof(text), best);
+    } else {
+      snprintf(text, sizeof(text), "--");
+    }
+    row(newBest ? "NEW BEST TIME!" : "Best time", text,
+        newBest ? TFT_YELLOW : TFT_WHITE);
   }
-  if (best > 0) {
-    formatTime(text, sizeof(text), best);
-  } else {
-    snprintf(text, sizeof(text), "--");
-  }
-  row(newBest ? "NEW BEST TIME!" : "Best time", text,
-      newBest ? TFT_YELLOW : TFT_WHITE);
 
   // Golden eggs: every one in the level, dark if it was missed.
   uint8_t golds = 0;
@@ -6200,6 +6206,7 @@ void runSuperFlashyBirds(TFT_eSPI& display) {
   uint32_t lastTick = millis();
   bool gliding = false;       // toggled by jump in the air; ends on landing
   uint32_t lastFrame = millis();
+  uint8_t skipped = 0;  // ticks in a row that were not drawn
   Button pendingDirection = Button::None;
   bool pendingJump = false;
   bool pendingCrouch = false;
@@ -6305,7 +6312,11 @@ void runSuperFlashyBirds(TFT_eSPI& display) {
       delay(2);
       continue;
     }
-    lastFrame = now;
+    // One tick of the game every FRAME_MS, however long drawing takes: when
+    // ticks are owed, they run without drawing so the game does not slow down.
+    // After a long stall the owed ones are dropped instead.
+    lastFrame = now - lastFrame > MAX_CATCH_UP * FRAME_MS ? now
+                                                          : lastFrame + FRAME_MS;
 
     // Level and total timers (a long stall, like the end of level screen,
     // does not count).
@@ -6713,6 +6724,7 @@ void runSuperFlashyBirds(TFT_eSPI& display) {
         // Only a run from level 1 through level 5 has a total to beat.
         fullRun && levelIndex < STAR_LEVEL &&
             (runBest == 0 || totalMs < runBest),
+        fullRun,
         now < status.speedBoostUntil ? status.speedBoostUntil - now : 0,
         status.hp, status.lives,
         now < status.invulnUntil && (now / 100) % 2 == 0, gliding,
@@ -6743,7 +6755,12 @@ void runSuperFlashyBirds(TFT_eSPI& display) {
     const auto drawScene = [&](TFT_eSPI& target) {
       drawFrame(target, p, gorillas, cameraX, cameraY, worldH, hud);
     };
-    if (fullFrame) {
+    const bool behind =
+        millis() - lastFrame >= FRAME_MS && skipped < MAX_SKIPPED;
+    skipped = behind ? skipped + 1 : 0;
+    if (behind) {
+      // Draw on a later tick.
+    } else if (fullFrame) {
       gClipTop = 0;
       gClipBottom = screenH;
       drawScene(frame);

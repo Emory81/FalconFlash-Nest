@@ -1046,6 +1046,11 @@ bool loadSuperFlashyRunnerAssets(SuperFlashyAssets& assets, bool withSky) {
       load("super/mage_ring.rgb565", "rgb565", assets.mageRing) &&
       load("super/frog.rgb565", "rgb565", assets.frog) &&
       load("super/frog_leaping.rgb565", "rgb565", assets.frogLeaping);
+  if (ok) {  // the powerups: a missing picture is drawn as nothing
+    load("super/coin.rgb565", "rgb565", assets.coin);
+    load("super/blue_egg.rgb565", "rgb565", assets.blueEgg);
+    load("super/pocket_watch.rgb565", "rgb565", assets.pocketWatch);
+  }
   if (ok && withSky) {
     ok = load("super/sky.rle", "rle332", assets.sky);
   }
@@ -1442,6 +1447,9 @@ bool loadSuperFlashyMenuArt(SuperFlashyAssets& assets) {
   // The golf tile draws this egg. A missing file leaves that tile without it
   // and keeps the rest of the menu.
   load("golf/egg_up.rgb565", "rgb565", assets.golfEggUp);
+  // Flashy Dash's tile has these two; without them it is just the birds.
+  load("super/gorilla.rgb565", "rgb565", assets.gorilla);
+  load("super/frog.rgb565", "rgb565", assets.frog);
   load("super/sky.rle", "rle332", assets.sky);
   return true;
 }

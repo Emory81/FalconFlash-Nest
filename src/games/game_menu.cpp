@@ -90,7 +90,8 @@ void drawGameIcon(TFT_eSPI& display, uint8_t index, const FlappyAssets& assets,
     case 3:
       drawFalconRunIcon(display, x, y);
       // The Flappy Falcon in mid jump down the tunnel.
-      drawScaledFlappySprite(display, assets, x + 36, y + 18, 34);
+      // At the picture's own 48 x 48, so no rows are stretched.
+      drawScaledFlappySprite(display, assets, x + 24, y + 9, 48);
       break;
     case 4:
       drawRunnerThumbnail(display, assets.birdOpen.pixels(), x + 8, y);
@@ -138,6 +139,36 @@ void drawScaledFlappySprite(TFT_eSPI& display, const FlappyAssets& assets,
   }
 }
 
+// A pipe just poking into the right edge of the Flappy Falcon picture, `iconW`
+// wide: a quarter of its cap, above and below.
+void drawPipePeek(TFT_eSPI& display, const FlappyAssets& assets,
+                  int16_t iconW) {
+  const uint16_t* const cap = assets.pipeCap.pixels();
+  const uint16_t* const body = assets.pipeBody.pixels();
+  if (cap == nullptr || body == nullptr) return;
+  constexpr int16_t CAP_W = 32, CAP_H = 14, BODY_W = 28, BODY_H = 8;
+  constexpr int16_t SHOWN = CAP_W / 4;
+  constexpr int16_t TOP_END = 20;    // where the top pipe's cap ends
+  constexpr int16_t BOTTOM_AT = 40;  // where the bottom pipe's cap starts
+  const int16_t left = iconW - SHOWN;
+  for (int16_t y = 0; y < 58; ++y) {
+    if (y >= TOP_END && y < BOTTOM_AT) continue;  // the gap between them
+    const bool top = y < TOP_END;
+    // How far from the pipe's open end, where its cap is.
+    const int16_t in = top ? TOP_END - 1 - y : y - BOTTOM_AT;
+    for (int16_t x = 0; x < SHOWN; ++x) {
+      const int16_t bodyX = x - (CAP_W - BODY_W) / 2;
+      uint16_t color = 0xF81F;
+      if (in < CAP_H) {
+        color = cap[in * CAP_W + x];
+      } else if (bodyX >= 0) {
+        color = body[(y % BODY_H) * BODY_W + bodyX];
+      }
+      if (color != 0xF81F) display.drawPixel(left + x, y, color);
+    }
+  }
+}
+
 // The Flappy Falcon thumbnail: its sky picture with the bird, in the same box
 // as the Flashy Birds one (80 x 58, above the name).
 void drawFlappyIcon(TFT_eSPI& display, const FlappyAssets& assets, int16_t x,
@@ -163,6 +194,7 @@ void drawFlappyIcon(TFT_eSPI& display, const FlappyAssets& assets, int16_t x,
     picture.fillSprite(0x5DFF);
     drawScaledFlappySprite(picture, assets, (ICON_W - BIRD_SIZE) / 2,
                            (ICON_H - BIRD_SIZE) / 2, BIRD_SIZE);
+    drawPipePeek(picture, assets, ICON_W);
     picture.pushSprite(x, y);
     picture.deleteSprite();
     return;
@@ -177,6 +209,7 @@ void drawFlappyIcon(TFT_eSPI& display, const FlappyAssets& assets, int16_t x,
   }
   drawScaledFlappySprite(picture, assets, (ICON_W - BIRD_SIZE) / 2,
                          (ICON_H - BIRD_SIZE) / 2, BIRD_SIZE);
+  drawPipePeek(picture, assets, ICON_W);
   picture.pushSprite(x, y);
   picture.deleteSprite();
 }

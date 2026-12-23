@@ -416,7 +416,8 @@ constexpr uint8_t DASH_FROG_TICKS = 32;  // one hop
 constexpr int16_t DASH_OWL_W = 53;  // super/cosmic_owl_*.rgb565
 constexpr int16_t DASH_OWL_H = 39;
 // The MagiCcoon comes along the ground and, once, fires three rings low and
-// level at the bird: jump them, and then the raccoon.
+// level at the bird: jump them. The raccoon itself vanishes before it gets
+// there and never hurts.
 constexpr int16_t DASH_MAGE_W = 20;  // body; the art overhangs it
 constexpr int16_t DASH_MAGE_H = 23;
 constexpr float DASH_MAGE_FIRE_X = 280.0f;  // starts its burst here
@@ -428,6 +429,23 @@ constexpr uint8_t DASH_RING_GAP = 2;
 constexpr uint8_t DASH_BURST_TICKS =  // the firing pose is held
     DASH_CHARGE_TICKS + (DASH_RINGS - 1) * DASH_RING_GAP + 3;
 constexpr uint8_t DASH_MAX_RINGS = 9;
+constexpr float DASH_MAGE_VANISH_X = 70.0f;  // ahead of the bird
+// Powerups: coins add to the score, a blue egg raises the jump for a while and
+// the watch stops the enemies moving (the ground still carries them along).
+constexpr uint32_t DASH_COIN_SCORE = 25;
+constexpr float DASH_HIGH_JUMP = -12.0f;
+constexpr uint16_t DASH_HIGH_JUMP_TICKS = 8000 / 30;
+constexpr uint16_t DASH_FREEZE_TICKS = 5000 / 30;
+constexpr uint8_t DASH_MAX_PICKUPS = 4;
+
+enum class PickupKind : uint8_t { Coin, BlueEgg, Watch };
+
+struct Pickup {
+  bool active;
+  PickupKind kind;
+  float x;         // left
+  int16_t bottom;  // on the ground, or up where it takes a jump
+};
 
 struct Ring {
   bool active;
@@ -2496,6 +2514,11 @@ void runRunner(TFT_eSPI& display) {
   Ring rings[DASH_MAX_RINGS] = {};
   float x = RUNNER_X;
   Obstacle obstacles[4] = {};
+  Pickup pickups[DASH_MAX_PICKUPS] = {};
+  uint32_t coinScore = 0;
+  uint16_t freezeLeft = 0;  // frames the watch still holds the enemies
+  uint16_t jumpLeft = 0;    // and frames the blue egg's jump lasts
+  uint32_t animation = 0;   // the distance, but it stops with the watch
   float y = GROUND_Y, vy = 0;
   float speed = RUNNER_START_SPEED;
   float distance = 0;
@@ -2516,6 +2539,10 @@ void runRunner(TFT_eSPI& display) {
       if (in.pressed == Button::Button3) {
         for (auto& o : obstacles) o.active = false;
         for (auto& r : rings) r.active = false;
+        for (auto& item : pickups) item.active = false;
+        coinScore = 0;
+        freezeLeft = 0;
+        jumpLeft = 0;
         y = GROUND_Y;
         vy = 0;
         speed = RUNNER_START_SPEED;
@@ -2526,7 +2553,7 @@ void runRunner(TFT_eSPI& display) {
       }
     } else {
       if (in.pressed == Button::Button3 && y >= GROUND_Y) {
-        vy = RUNNER_JUMP;
+        vy = jumpLeft > 0 ? DASH_HIGH_JUMP : RUNNER_JUMP;
         audioPlayTone(660, 20);
       }
       if (in.held == Button::Button1) x -= RUNNER_STEP;
@@ -2542,6 +2569,10 @@ void runRunner(TFT_eSPI& display) {
       speed = min(RUNNER_TOP_SPEED, speed + RUNNER_SPEED_UP);
       distance += speed;
       stride += speed / 12.0f;
+      const bool frozen = freezeLeft > 0;
+      if (frozen) --freezeLeft;
+      if (jumpLeft > 0) --jumpLeft;
+      if (!frozen) animation += static_cast<uint32_t>(speed);
 
       nextGap -= speed;
       if (nextGap <= 0) {
@@ -2575,6 +2606,22 @@ void runRunner(TFT_eSPI& display) {
                static_cast<uint8_t>(frog ? random(DASH_FROG_TICKS) : 0), owl,
                mage};
           nextGap = speed * 30 + 60 + random(100) + lead;
+          // Sometimes a powerup, in the clear stretch after this enemy.
+          if (random(100) < 45) {
+            for (auto& item : pickups) {
+              if (item.active) continue;
+              const long roll = random(100);
+              item.active = true;
+              item.kind = roll < 70   ? PickupKind::Coin
+                          : roll < 85 ? PickupKind::BlueEgg
+                                      : PickupKind::Watch;
+              item.x = o.x + o.w + (nextGap - lead) / 2;
+              item.bottom = item.kind == PickupKind::Coin && random(2) == 0
+                                ? GROUND_Y
+                                : GROUND_Y - 34;
+              break;
+            }
+          }
           break;
         }
       }
@@ -2584,9 +2631,15 @@ void runRunner(TFT_eSPI& display) {
         if (!o.active) continue;
         o.x -= speed;
         if (o.x + o.w < 0) o.active = false;
-        if (o.frog) o.age = (o.age + 1) % DASH_FROG_TICKS;
+        // The raccoon is gone before it reaches the bird.
+        if (o.mage && o.x <= x + DASH_MAGE_VANISH_X) {
+          o.active = false;
+          continue;
+        }
+        if (o.frog && !frozen) o.age = (o.age + 1) % DASH_FROG_TICKS;
         // age counts 1.. through the one burst, and stops past its end.
-        if (o.mage && o.x <= DASH_MAGE_FIRE_X && o.age <= DASH_BURST_TICKS) {
+        if (o.mage && !frozen && o.x <= DASH_MAGE_FIRE_X &&
+            o.age <= DASH_BURST_TICKS) {
           const int since = o.age - DASH_CHARGE_TICKS;
           if (since >= 0 && since % DASH_RING_GAP == 0 &&
               since / DASH_RING_GAP < DASH_RINGS) {
@@ -2603,7 +2656,7 @@ void runRunner(TFT_eSPI& display) {
             o.flying ? GROUND_Y - FLY_HEIGHT : GROUND_Y - frogLift(o);
         // A few pixels of grace around the enemies' pictures.
         const float at = o.x + sway(o);
-        if (at + 3 < x + 24 && at + o.w - 3 > x + 8 &&
+        if (!o.mage && at + 3 < x + 24 && at + o.w - 3 > x + 8 &&
             top < bottom - 1 && y > bottom - o.h + 3) {
           over = true;
         }
@@ -2611,7 +2664,7 @@ void runRunner(TFT_eSPI& display) {
       for (auto& r : rings) {
         if (!r.active) continue;
         const float before = r.x;
-        r.x -= speed + DASH_RING_SPEED;
+        r.x -= speed + (frozen ? 0.0f : DASH_RING_SPEED);
         if (r.x < -8) r.active = false;
         // Everywhere it passed this frame, so a fast one cannot skip the bird.
         if (r.x - 3 < x + 24 && before + 3 > x + 8 && top < DASH_RING_Y + 5 &&
@@ -2619,9 +2672,30 @@ void runRunner(TFT_eSPI& display) {
           over = true;
         }
       }
+      for (auto& item : pickups) {
+        if (!item.active) continue;
+        const float before = item.x;
+        item.x -= speed;
+        if (item.x + 16 < 0) item.active = false;
+        // Everywhere it passed this frame.
+        if (item.x < x + 24 && before + 16 > x + 8 && top < item.bottom &&
+            y > item.bottom - 16) {
+          item.active = false;
+          if (item.kind == PickupKind::Coin) {
+            coinScore += DASH_COIN_SCORE;
+            audioPlayTone(1568, 40);
+          } else if (item.kind == PickupKind::BlueEgg) {
+            jumpLeft = DASH_HIGH_JUMP_TICKS;
+            audioPlayTone(988, 80);
+          } else {
+            freezeLeft = DASH_FREEZE_TICKS;
+            audioPlayTone(523, 120);
+          }
+        }
+      }
       if (over) {
-        if (distance / 10 > best) {  // only write when it is beaten
-          best = distance / 10;
+        if (distance / 10 + coinScore > best) {  // only write when it is beaten
+          best = distance / 10 + coinScore;
           saveRunnerBest(best);
         }
         audioPlayTone(160, 300);
@@ -2647,7 +2721,7 @@ void runRunner(TFT_eSPI& display) {
         const int16_t ox = static_cast<int16_t>(o.x + sway(o));
         if (o.owl) {
           const GameAssetImage& wings =
-              (static_cast<int32_t>(distance) / 48) % 2 ? owlDown : owlUp;
+              (animation / 48) % 2 ? owlDown : owlUp;
           drawArt(d, ox, GROUND_Y - FLY_HEIGHT - DASH_OWL_H, DASH_OWL_W,
                   DASH_OWL_H, wings.pixels());
         } else if (o.mage) {  // the art faces left, the staff arm out in front
@@ -2673,7 +2747,7 @@ void runRunner(TFT_eSPI& display) {
                                             assets.birdTransition.pixels(),
                                             assets.birdClosed.pixels()};
           const uint16_t* wing =
-              frames[flap[(static_cast<int32_t>(distance) / 24) % 4]];
+              frames[flap[(animation / 24) % 4]];
           if (wing != nullptr) {
             drawArt(d, ox - 1, GROUND_Y - FLY_HEIGHT - FALCON + 5, FALCON_ART,
                     FALCON_ART, wing, true, FALCON, FALCON);
@@ -2691,6 +2765,17 @@ void runRunner(TFT_eSPI& display) {
                 DASH_RING_Y - sfbMageRingHeight / 2, sfbMageRingWidth,
                 sfbMageRingHeight, sfbMageRing);
       }
+      for (const auto& item : pickups) {
+        if (!item.active) continue;
+        const int16_t px = static_cast<int16_t>(item.x);
+        if (item.kind == PickupKind::Watch) {
+          drawArt(d, px, item.bottom - sfbPocketWatchHeight,
+                  sfbPocketWatchWidth, sfbPocketWatchHeight, sfbPocketWatch);
+        } else {
+          drawArt(d, px, item.bottom - 16, 16, 16,
+                  item.kind == PickupKind::Coin ? sfbCoin : sfbBlueEgg);
+        }
+      }
       if (ducking) {
         drawArt(d, static_cast<int16_t>(x) + 16 - sfbDuckWidth / 2,
                 static_cast<int16_t>(y) - sfbDuckHeight, sfbDuckWidth,
@@ -2703,15 +2788,27 @@ void runRunner(TFT_eSPI& display) {
       }
       char hud[32];
       snprintf(hud, sizeof(hud), "Score %lu   Best %lu",
-               static_cast<unsigned long>(distance / 10),
+               static_cast<unsigned long>(distance / 10 + coinScore),
                static_cast<unsigned long>(best));
       text(d, hud, W - 6, 10, TFT_BLACK, 1, MR_DATUM);
+      // How long each powerup has left.
+      if (freezeLeft > 0) {
+        snprintf(hud, sizeof(hud), "Time stop %u",
+                 freezeLeft * 30 / 1000 + 1);
+        text(d, hud, W - 6, 22, TFT_BLACK, 1, MR_DATUM);
+      }
+      if (jumpLeft > 0) {
+        snprintf(hud, sizeof(hud), "High jump %u", jumpLeft * 30 / 1000 + 1);
+        text(d, hud, W - 6, 34, TFT_BLUE, 1, MR_DATUM);
+      }
       text(d, "3 jump   hold 2 duck   1/4 nudge", W / 2, H - 10, TFT_WHITE);
       if (over) banner(d, "Game over", "BTN3: run again");
     });
   }
   // Quitting in the middle of a run still counts it.
-  if (distance / 10 > best) saveRunnerBest(distance / 10);
+  if (distance / 10 + coinScore > best) {
+    saveRunnerBest(distance / 10 + coinScore);
+  }
   assets.release();
   sprites.release();
   owlUp.release();
@@ -3346,6 +3443,10 @@ void drawFlashyGolfIcon(TFT_eSPI& d, int16_t x, int16_t y) {
                  TFT_RED);
   // Close up: the golf egg, three times its size.
   drawArt(d, left + 1, y + 7, 20, 16, golfEggUp, false, 60, 48);
+  // Just the top of the grass along the bottom.
+  for (int16_t i = 0; i < 5; ++i) {
+    drawArt(d, left + i * 16, y + 52, 16, 6, sfbGrass);
+  }
 }
 
 void drawRockPaperScissorsIcon(TFT_eSPI& d, int16_t x, int16_t y) {
@@ -3379,6 +3480,7 @@ void drawRunnerThumbnail(TFT_eSPI& d, const uint16_t* falcon, int16_t x,
   if (falcon != nullptr) {
     drawArt(d, x + 42, y + 3, 48, 48, falcon, true, 24, 24);
   }
-  drawArt(d, x + 54, y + 22, sfbGorillaWidth, sfbGorillaHeight, sfbRedGorilla);
+  drawArt(d, x + 57, y + 22, sfbGorillaWidth, sfbGorillaHeight, sfbGorilla);
+  drawArt(d, x + 34, y + 22, sfbFrogWidth, sfbFrogHeight, sfbFrog);
   drawArt(d, x + 3, y + 11, 32, 32, sfbWalk0);
 }

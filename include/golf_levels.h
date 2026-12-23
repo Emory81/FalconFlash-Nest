@@ -169,7 +169,7 @@ struct GolfLevel {
 };
 
 constexpr GolfLevel GOLF_LEVELS[GOLF_COUNT] = {
-    {GOLF_MAP1, 36, 3, 5, 0, 15},
+    {GOLF_MAP1, 36, 4, 5, 0, 15},
     {GOLF_MAP2, 48, 3, 5, 4, 15},
     {GOLF_MAP3, 46, 1, 2, 0, 15},
     {GOLF_MAP4, 65, 5, 7, 6, 15},

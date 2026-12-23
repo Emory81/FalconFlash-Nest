@@ -1886,6 +1886,8 @@ void drawHeart(TFT_eSPI& d, int16_t x, int16_t y, uint16_t color) {
 struct Hud {
   uint32_t exitHeldMs;
   uint32_t pauseHeldMs;
+  bool levelRecord;  // the level time would be a new best
+  bool totalRecord;  // and the run's total would be
   uint32_t speedLeftMs;
   int hp;
   int lives;
@@ -2096,6 +2098,35 @@ void drawGorillaSpeech(TFT_eSPI& d, const Player& p, const Gorilla* gorillas,
       d.drawString(LINES[line], left + W / 2, top + 4 + 10 * line);
     }
     return;
+  }
+}
+
+// Text smaller than the built-in font: 3 x 5 pixel letters, centered on x.
+// It only has the letters the button hint needs.
+void drawTinyText(TFT_eSPI& d, const char* text, int16_t x, int16_t y,
+                  uint16_t color) {
+  struct Glyph {
+    char letter;
+    uint16_t bits;  // five rows of three, the top row highest
+  };
+  constexpr Glyph GLYPHS[] = {
+      {'H', 0b101101111101101}, {'o', 0b000000111101111},
+      {'l', 0b010010010010010}, {'d', 0b001001111101111},
+      {'2', 0b111001111100111}, {'3', 0b111001111001111},
+      {':', 0b000010000010000}, {'h', 0b100100111101101},
+      {'e', 0b111101111100111}, {'p', 0b000111101111100},
+      {'q', 0b000111101111001}, {'u', 0b000000101101111},
+      {'i', 0b010000010010010}, {'t', 0b010111010010011}};
+  x -= strlen(text) * 4 / 2;
+  for (; *text != '\0'; ++text, x += 4) {
+    for (const Glyph& glyph : GLYPHS) {
+      if (glyph.letter != *text) continue;
+      for (int bit = 0; bit < 15; ++bit) {
+        if ((glyph.bits >> (14 - bit)) & 1) {
+          d.drawPixel(x + bit % 3, y + bit / 3, color);
+        }
+      }
+    }
   }
 }
 
@@ -2342,7 +2373,9 @@ void drawFrame(TFT_eSPI& d, const Player& p, const Gorilla* gorillas,
     d.setTextFont(1);
     d.setTextSize(1);
     d.setTextDatum(TL_DATUM);
-    d.setTextColor(TFT_WHITE);
+    d.setTextColor(hud.lives >= 3   ? TFT_GREEN
+                   : hud.lives == 2 ? TFT_YELLOW
+                                    : TFT_RED);
     d.drawString(livesText, 23, 5);
   }
   const int16_t barY = 16;
@@ -2357,32 +2390,35 @@ void drawFrame(TFT_eSPI& d, const Player& p, const Gorilla* gorillas,
     d.fillRect(6, barY + 12, 38 * hud.timeLeftMs / BOOST_MS, 4, TFT_YELLOW);
   }
 
-  // Timers (top center): this level, and the whole run.
+  // Timers (top center): this level, and the whole run. A time is green while
+  // it would still be a new best.
   {
-    char level[16], total[16], text[40];
+    char level[16], total[16];
     formatTime(level, sizeof(level), hud.levelMs);
     formatTime(total, sizeof(total), hud.totalMs);
-    snprintf(text, sizeof(text), "Lvl %s  Total %s", level, total);
+    const char* const parts[] = {"Lvl ", level, "  Total ", total};
+    const int colors[] = {
+        TFT_WHITE, hud.levelRecord ? TFT_GREEN : TFT_WHITE, TFT_WHITE,
+        hud.totalRecord ? TFT_GREEN : TFT_WHITE};
     d.setTextFont(1);
     d.setTextSize(1);
-    d.setTextDatum(TC_DATUM);
-    d.setTextColor(TFT_WHITE, TFT_BLACK);
-    const int16_t w = d.textWidth(text) + 6;
-    d.fillRect(d.width() / 2 - w / 2, 2, w, 12, TFT_BLACK);
-    d.drawString(text, d.width() / 2, 4);
+    d.setTextDatum(TL_DATUM);
+    int16_t w = 6;
+    for (const char* part : parts) w += d.textWidth(part);
+    int16_t x = d.width() / 2 - w / 2;
+    d.fillRect(x, 2, w, 12, TFT_BLACK);
+    d.drawRect(x - 1, 1, w + 2, 14, TFT_WHITE);
+    x += 3;
+    for (int i = 0; i < 4; ++i) {
+      d.setTextColor(colors[i], TFT_BLACK);
+      d.drawString(parts[i], x, 4);
+      x += d.textWidth(parts[i]);
+    }
   }
 
   // What holding the buttons does, along the bottom.
-  {
-    constexpr const char* HINT = "Hold 2: pause/help   Hold 3: quit";
-    d.setTextFont(1);
-    d.setTextSize(1);
-    d.setTextDatum(TC_DATUM);
-    d.setTextColor(TFT_WHITE, TFT_BLACK);
-    const int16_t w = d.textWidth(HINT) + 6;
-    d.fillRect(d.width() / 2 - w / 2, d.height() - 11, w, 11, TFT_BLACK);
-    d.drawString(HINT, d.width() / 2, d.height() - 9);
-  }
+  drawTinyText(d, "Hold 2: help    Hold 3: quit", d.width() / 2,
+               d.height() - 7, TFT_WHITE);
 
   // How far along a hold is.
   const bool quitting = hud.exitHeldMs >= EXIT_SHOW_MS;
@@ -5515,11 +5551,19 @@ void drawLevelEnd(TFT_eSPI& d, const Level& main, uint8_t number, bool last,
     y += ROW;
   };
   formatTime(text, sizeof(text), levelMs);
-  row("Level time", text, TFT_WHITE);
+  // This level's time has been saved by now, so it is the best if it matches.
+  row("Level time", text,
+      levelMs <= savedLevelTime(number - 1) ? TFT_GREEN : TFT_WHITE);
   formatTime(text, sizeof(text), totalMs);
+  const int16_t totalY = y;
   row("Total time", text, TFT_WHITE);
   bool newBest = false;
   const uint32_t best = bestRunTime(number == STAR_LEVEL && fullRun ? totalMs : 0, newBest);
+  if (newBest) {  // the total set it: show that one in green too
+    d.setTextDatum(TR_DATUM);
+    d.setTextColor(TFT_GREEN, BACK);
+    d.drawString(text, right, totalY);
+  }
   if (best > 0) {
     formatTime(text, sizeof(text), best);
   } else {
@@ -6058,6 +6102,10 @@ void runSuperFlashyBirds(TFT_eSPI& display) {
   uint32_t exitHeldSince = 0;
   uint32_t pauseHeldSince = 0;
   bool crouchBeforeHold = false;  // to undo the toggle of a press that pauses
+  // The times to beat (0: none yet), read from storage as a level starts.
+  bool unusedNewBest = false;
+  uint32_t levelBest = savedLevelTime(levelIndex);
+  uint32_t runBest = bestRunTime(0, unusedNewBest);
   uint32_t lastDirectionHeld = 0;
   uint32_t jumpBufferUntil = 0;
   uint32_t stompBoostUntil = 0;  // a jump press until then boosts off a stomp
@@ -6576,6 +6624,10 @@ void runSuperFlashyBirds(TFT_eSPI& display) {
     const uint8_t goldMask = goldsGot(LEVELS[levelIndex], goldSlots);
     const Hud hud = {
         exitHeld, pauseHeld,
+        levelBest == 0 || levelMs < levelBest,
+        // Only a run from level 1 through level 5 has a total to beat.
+        fullRun && levelIndex < STAR_LEVEL &&
+            (runBest == 0 || totalMs < runBest),
         now < status.speedBoostUntil ? status.speedBoostUntil - now : 0,
         status.hp, status.lives,
         now < status.invulnUntil && (now / 100) % 2 == 0, gliding,
@@ -6696,6 +6748,8 @@ void runSuperFlashyBirds(TFT_eSPI& display) {
       exitHeldSince = 0;
       lastDirectionHeld = 0;
       level = &LEVELS[levelIndex];
+      levelBest = savedLevelTime(levelIndex);
+      runBest = bestRunTime(0, unusedNewBest);
       worldH = level->rows * TILE;
       inSublevel = false;
       climbing = -1;

@@ -5,7 +5,8 @@ The game plays them in order (natural order, so `level10.txt` comes after
 `level9.txt`) and loops back to level 1 after the last one. A level select
 screen comes first (buttons 1 and 4 move, 3 plays, 2 leaves, holding 2 shows
 how to play), with each level's golden eggs and best time under it, and the
-total of the best times of levels 1-5 above. In a level, holding 3 quits to
+total of the best times of levels 1-5 above, and how many
+infinity eggs have been found (saved when a level is finished). In a level, holding 3 quits to
 this screen and holding 2 pauses and shows how to play. Collected golden,
 infinity and green eggs stay gone when an area is loaded again, until the bird
 dies. Each level opens once the

@@ -13,7 +13,7 @@
 .....XXCCCYYYXX...........CCCCCC.......................................===HHH====YY..CCXCC..XXC.OCXX
 ....XCCHHYYBBYHX.......................................................===HHH============YYX===XX===
 ...XCHHHYYBBOBYHX......................................................YY=HHH=====YY=======YY=====.h
-...XCHHHHHYBBYHHRYYY...................................................YY=HHH========....XX..h===XX.
+...XCHHHHHYBBYHHRYYY.............................................W.....YYRHHH========....XX..h===XX.
 ...XCHHHHHHYYHYYU===YYY.............G..................................===HHHC===..............XhX..
 ??XCHHHHHHHHHYYY=======..........====BB.....C.....BB==.................==CHHHCYR...............h....
 ..XCHHHHHHHHYYY==YYYY==............======BB.M..B====...CDXhXX.X.......C==CHHHCYR....................
@@ -95,7 +95,7 @@ CCCXXHHHHHHHHHHHHHHHHHHHHHXXCCC
 
 # Sublevel 2
 2
-444.....................................
+555.....................................
 cCC.....................................
 ========================================
 ========================================
@@ -162,3 +162,21 @@ B===YYYY=YYYYY===YYYYYYYY==BBB
 ====YYYYYYBBBYYYYYBBBYYYYYYY==
 ====YYYYYYYYYYYYYYYYYYYYYYY===
 =======00000000000000000======
+
+# Sublevel 5
+5
+XXXXXXXXXXXXXXXXXXXXXXXXXXXXXX
+XXXXXXXHHHHHHHHHHHHHHHHXXXXXXX
+XXXHHHHHHHHHHHHHHHHHHHHHHHHXXX
+XXHHHHHHHHHHHHHHHHHHHHHHHHHHXX
+XXHHHHHHHHHHHHHHHHHHHHHHHHHHXX
+XHHHHHHHHHHHHHHHHHHHHHHHHHHHHX
+XGHHHHHHHHHHHHHHHHHHHHHHHHHHGX
+XGHHHHHHHHHIHHIHHIHHHHHHHHHHGX
+XGHHGHHHHHHGHHGHHGHHHHHHGHHHGX
+XGHHGHHHHHHXHHXHHXHHHHHHGHHHGX
+XXHHGHHHHHHCHHCHHCHHHHHHGHHHXD
+XXHHGHHHHHHHHHHHHHHHHHHHGHHHRD
+XXXHGHHHHHHHHHHHHHHHHHHHGHHXDD
+XXXXXXXHHHHHHHSHHHHHHHHXXXXXXN
+XXXXXXXXXXXXXXXXXXXXXXXXXXXXXX

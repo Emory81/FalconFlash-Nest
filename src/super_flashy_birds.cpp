@@ -651,6 +651,20 @@ int areaNow() {
   return 0;
 }
 
+// True if box `i` of a map holds an infinity egg.
+bool holdsInfinity(const Level& map, uint16_t i) {
+  return map.boxes[i][2] ==
+         FILLED_BOX_KIND + static_cast<int>(BoxContent::Infinity);
+}
+
+// A map's infinity eggs are numbered: the placed ones, then those in boxes, in
+// the boxes' order. This is how many there are.
+uint8_t mapInfinities(const Level& map) {
+  uint8_t count = map.infinityCount;
+  for (uint16_t i = 0; i < map.boxCount; ++i) count += holdsInfinity(map, i);
+  return count;
+}
+
 // The egg in slot `slot` has been taken: a box it came out of stays empty.
 void recordBoxEgg(uint16_t slot, EggKind kind) {
   if (slot >= LEVEL_MAX_SPECIALS ||
@@ -658,6 +672,16 @@ void recordBoxEgg(uint16_t slot, EggKind kind) {
     return;
   }
   slotGot[areaNow()][slot / 8] |= 1 << (slot % 8);
+  if (kind != EggKind::Infinity) return;
+  uint8_t number = level->infinityCount;
+  for (uint16_t i = 0; i < level->boxCount; ++i) {
+    if (!holdsInfinity(*level, i)) continue;
+    if (boxes[i].slot == slot) {
+      infinityPlacedGot[areaNow()] |= 1u << number;
+      return;
+    }
+    ++number;
+  }
 }
 
 void clearEggRecord() {
@@ -5562,6 +5586,38 @@ void saveGolds(uint8_t index) {
   preferences.end();
 }
 
+// The infinity eggs of LEVELS[index] found in any run that finished it, one bit
+// each, over all its areas.
+uint32_t savedInfinities(uint8_t index) {
+  char key[8];
+  snprintf(key, sizeof(key), "inf%u", index);
+  Preferences preferences;
+  preferences.begin(SAVE_SPACE, false);
+  const uint32_t got = preferences.getUInt(key, 0);
+  preferences.end();
+  return got;
+}
+
+void saveInfinities(uint8_t index) {
+  const Level& main = LEVELS[index];
+  const uint32_t before = savedInfinities(index);
+  uint32_t after = before;
+  uint8_t place = 0;
+  for (uint8_t area = 0; area <= main.subCount && area < AREA_MAX; ++area) {
+    const uint8_t count = mapInfinities(area == 0 ? main : main.subs[area - 1]);
+    for (uint8_t i = 0; i < count && place < 32; ++i, ++place) {
+      if ((infinityPlacedGot[area] >> i) & 1) after |= 1u << place;
+    }
+  }
+  if (after == before) return;
+  char key[8];
+  snprintf(key, sizeof(key), "inf%u", index);
+  Preferences preferences;
+  preferences.begin(SAVE_SPACE, false);
+  preferences.putUInt(key, after);
+  preferences.end();
+}
+
 // The fastest finish of LEVELS[index] on its own, or 0 if it has none.
 uint32_t savedLevelTime(uint8_t index) {
   char key[8];
@@ -5870,9 +5926,30 @@ int chooseLevel(TFT_eSPI& d) {
       }
       char total[16] = "--:--";
       if (complete) formatTime(total, sizeof(total), sum);
-      char line[48];
-      snprintf(line, sizeof(line), "Total best, levels 1-5: %s", total);
-      d.drawString(line, d.width() / 2, 29);
+      // Beside it, the infinity eggs found out of all there are in the game.
+      int found = 0;
+      int there = 0;
+      for (uint8_t i = 0; i < LEVEL_COUNT; ++i) {
+        const Level& main = LEVELS[i];
+        found += __builtin_popcount(savedInfinities(i));
+        there += mapInfinities(main);
+        for (uint8_t sub = 0; sub < main.subCount && sub + 1 < AREA_MAX; ++sub) {
+          there += mapInfinities(main.subs[sub]);
+        }
+      }
+      char line[48], eggs[24];
+      snprintf(line, sizeof(line), "Total best 1-5: %s", total);
+      snprintf(eggs, sizeof(eggs), "found: %d/%d", found, there);
+      constexpr int16_t GAP = 16;
+      constexpr int16_t ICON = 20;  // the egg and the space after it
+      int16_t left =
+          (d.width() - d.textWidth(line) - GAP - ICON - d.textWidth(eggs)) / 2;
+      d.setTextDatum(TL_DATUM);
+      d.drawString(line, left, 29);
+      left += d.textWidth(line) + GAP;
+      drawScaled(d, left, 25, 16, 16, sfbInfinityEgg, false, EGG_SIZE, 1);
+      d.drawString(eggs, left + ICON, 29);
+      d.setTextDatum(TC_DATUM);
       d.drawString("1/4: choose  3: play  2: menu (hold: help)",
                    d.width() / 2, d.height() - 16);
       if (!starEarned && LEVEL_COUNT > STAR_LEVEL) {
@@ -6797,6 +6874,7 @@ void runSuperFlashyBirds(TFT_eSPI& display) {
       } else {
         saveBeaten(levelIndex);
         saveGolds(levelIndex);
+        saveInfinities(levelIndex);
         saveLevelTime(levelIndex, levelMs);
         delay(600);  // a moment on the nest first
         drawLevelEnd(display, LEVELS[levelIndex], levelIndex + 1,

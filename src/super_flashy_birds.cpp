@@ -5480,24 +5480,45 @@ int chooseLevel(TFT_eSPI& d) {
   }
 }
 
-// A moment's notice that the bird died, before the level starts over. Running
-// out of lives has the game over banner instead.
-constexpr uint32_t DEATH_SHOW_MS = 900;
-
+// Shown when the bird dies with lives left: its face, a cross and how many
+// lives remain. It stays until a button is pressed. Running out of lives has
+// the game over banner instead.
 void showDeath(TFT_eSPI& d, int lives) {
-  constexpr uint16_t BACK = 0x3000;  // dark red
-  d.fillScreen(BACK);
+  constexpr int16_t HEAD_ROWS = 12;  // of the 16 x 32 standing picture
+  constexpr int16_t ZOOM = 5;
+  constexpr int16_t FACE_W = 16 * ZOOM;
+  constexpr int16_t FACE_H = HEAD_ROWS * ZOOM;
+  constexpr int16_t CROSS = 24;  // the white X, this wide and high
+  constexpr int16_t GAP = 24;
+  gCameraY = 0;
+  gClipTop = 0;
+  gClipBottom = d.height();
+  d.fillScreen(TFT_BLACK);
   d.setTextFont(1);
+  d.setTextSize(6);
+  d.setTextColor(TFT_WHITE, TFT_BLACK);
+  char count[8];
+  snprintf(count, sizeof(count), "%d", lives);
+  // Face, cross and count in a row, centered.
+  const int16_t width = FACE_W + GAP + CROSS + GAP + d.textWidth(count);
+  int16_t x = (d.width() - width) / 2;
+  const int16_t middle = d.height() / 2 - 10;
+  drawScaled(d, x, middle - FACE_H / 2, 16, HEAD_ROWS, sfbBird, false, FACE_H,
+             ZOOM);
+  x += FACE_W + GAP;
+  for (int16_t i = 0; i < 5; ++i) {  // thick strokes
+    d.drawLine(x + i, middle - CROSS / 2, x + CROSS - 5 + i, middle + CROSS / 2,
+               TFT_WHITE);
+    d.drawLine(x + CROSS - 5 + i, middle - CROSS / 2, x + i, middle + CROSS / 2,
+               TFT_WHITE);
+  }
+  x += CROSS + GAP;
+  d.setTextDatum(ML_DATUM);
+  d.drawString(count, x, middle);
+  d.setTextSize(1);
   d.setTextDatum(MC_DATUM);
-  d.setTextSize(3);
-  d.setTextColor(TFT_WHITE, BACK);
-  d.drawString("YOU DIED", d.width() / 2, d.height() / 2 - 16);
-  d.setTextSize(2);
-  d.setTextColor(TFT_YELLOW, BACK);
-  char text[20];
-  snprintf(text, sizeof(text), "Lives left: %d", lives);
-  d.drawString(text, d.width() / 2, d.height() / 2 + 20);
-  delay(DEATH_SHOW_MS);
+  d.drawString("Press any button", d.width() / 2, d.height() - 30);
+  waitForChoice();
 }
 
 void respawn(Player& p, int16_t screenH) {
@@ -6136,8 +6157,9 @@ void runSuperFlashyBirds(TFT_eSPI& display) {
       climbing = -1;
       if (!gameOver) {  // try this level again, from the main map
         showDeath(display, status.lives);
-        // Buttons pressed while it showed are not meant for the next try.
-        readButtonEvent();
+        // The press that left the screen is not meant for the next try.
+        lastDirectionHeld = 0;
+        exitHeldSince = 0;
         pendingDirection = Button::None;
         pendingJump = false;
         pendingCrouch = false;

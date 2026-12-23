@@ -15,6 +15,8 @@
 // Controls (only one button can be read at a time):
 //   BTN1 left, BTN4 right, BTN2 or BTN3 jump.
 //   Hold BTN3 for 3 seconds to exit.
+// Each level has three golden eggs, kept once the level is finished with them,
+// and a watch that stops the run forward for a while.
 // A jump keeps the sideways movement it started with, since a direction cannot
 // be held while jump is pressed.
 namespace {
@@ -76,6 +78,86 @@ struct Runner {
 
 struct Point {
   float x, y;
+};
+
+// Things lying in the tunnel to pick up: three golden eggs and a watch.
+constexpr uint8_t EGGS = 3;
+constexpr uint8_t ITEMS = EGGS + 1;  // the watch is the last
+constexpr uint8_t ITEM_PERCENT[ITEMS] = {25, 55, 80, 40};  // how far down
+constexpr uint16_t FREEZE_TICKS = 5000 / FRAME_MS;
+
+struct Item {
+  uint16_t row;
+  uint8_t tile;  // ring tile
+  bool taken;
+};
+
+// Lay them on the safe path, clear of the gaps right across.
+void placeItems(const run::Level& level, Item (&items)[ITEMS]) {
+  for (uint8_t i = 0; i < ITEMS; ++i) {
+    uint16_t row = level.length * ITEM_PERCENT[i] / 100;
+    while (row + 1 < level.length &&
+           (level.rows[row] == 0 || level.rows[row - 1] == 0 ||
+            level.rows[row - 2] == 0)) {
+      ++row;
+    }
+    items[i] = {row, run::wrap(level.path[row] + (i & 1)), false};
+  }
+}
+
+// The golden eggs of a level already won, one bit each.
+uint8_t loadEggs(uint16_t number) {
+  char key[8];
+  snprintf(key, sizeof(key), "g%u", number);
+  Preferences preferences;
+  preferences.begin("flashyrun", true);
+  const uint8_t eggs = preferences.getUChar(key, 0);
+  preferences.end();
+  return eggs;
+}
+
+void saveEggs(uint16_t number, uint8_t eggs) {
+  char key[8];
+  snprintf(key, sizeof(key), "g%u", number);
+  Preferences preferences;
+  preferences.begin("flashyrun", false);
+  preferences.putUChar(key, eggs);
+  preferences.end();
+}
+
+struct Pictures {
+  const GameAssetImage* egg;
+  const GameAssetImage* watch;
+};
+
+// A picture, `size` high, centered on (x, y). `gray` takes its color out.
+void drawPicture(TFT_eSPI& d, const GameAssetImage& image, int16_t x,
+                 int16_t y, int16_t size, bool gray) {
+  const uint16_t* const art = image.pixels();
+  if (art == nullptr || size < 2 || image.height == 0) return;
+  const int16_t wide = size * image.width / image.height;
+  for (int16_t dy = 0; dy < size; ++dy) {
+    const int16_t sy = dy * image.height / size;
+    for (int16_t dx = 0; dx < wide; ++dx) {
+      uint16_t color = art[sy * image.width + dx * image.width / wide];
+      if (color == TRANSPARENT_PIXEL) continue;
+      if (gray) {
+        const uint16_t light = (((color >> 11) * 2) * 3 +
+                                ((color >> 5) & 0x3F) * 6 +
+                                (color & 0x1F) * 2) /
+                               11;
+        color = ((light >> 1) << 11) | (light << 5) | (light >> 1);
+      }
+      d.drawPixel(x - wide / 2 + dx, y - size / 2 + dy, color);
+    }
+  }
+}
+
+// What the screen needs to know about the things to pick up.
+struct Loot {
+  const Item* items;
+  uint8_t saved;  // eggs won before: drawn silver
+  uint16_t freezeLeft;
 };
 
 // The best level reached is kept in flash, so it survives powering off.
@@ -201,6 +283,24 @@ void drawFalcon(TFT_eSPI& d, const uint16_t* art, int16_t x, int16_t y,
   }
 }
 
+void drawItems(TFT_eSPI& d, const Loot& loot, const Pictures& art, float row,
+               float view) {
+  // Far ones first.
+  constexpr uint8_t FAR_FIRST[ITEMS] = {2, 1, 3, 0};
+  for (const uint8_t i : FAR_FIRST) {
+    const Item& item = loot.items[i];
+    if (item.taken) continue;
+    const float z = PLAYER_Z + (item.row + 0.5f - row);
+    if (z < NEAR_Z || z > PLAYER_Z + FAR_ROWS - 1) continue;
+    const Point at = crossPoint(item.tile + 0.5f, 0.45f, view);
+    const int16_t size =
+        min<int16_t>(56, static_cast<int16_t>(0.75f * FOCAL / z));
+    const bool egg = i < EGGS;
+    drawPicture(d, egg ? *art.egg : *art.watch, screenX(at.x, z),
+                screenY(at.y, z), size, egg && (loot.saved >> i & 1));
+  }
+}
+
 void drawRunner(TFT_eSPI& d, const Runner& me, float view,
                 const uint16_t* art) {
   float up = 0;
@@ -243,10 +343,12 @@ void panel(TFT_eSPI& d, const char* title, const char* hint) {
 
 void drawScene(TFT_eSPI& d, const run::Level& level, const Runner& me,
                float view, const uint16_t* art, State state, uint16_t number,
-               uint16_t unlocked, uint32_t heldMs) {
+               uint16_t unlocked, uint32_t heldMs, const Loot& loot,
+               const Pictures& pictures) {
   d.fillRect(0, 0, W, H, TFT_BLACK);
   drawStars(d, me.row);
   drawTunnel(d, level, me.row, view, number - 1);
+  drawItems(d, loot, pictures, me.row, view);
   drawRunner(d, me, view, art);
 
   char line[40];
@@ -256,6 +358,21 @@ void drawScene(TFT_eSPI& d, const run::Level& level, const Runner& me,
   const float done = fminf(1.0f, me.row / level.length);
   d.drawRect(W - 86, 6, 80, 7, TFT_WHITE);
   d.fillRect(W - 84, 8, static_cast<int16_t>(76 * done), 3, TFT_YELLOW);
+
+  // The level's eggs along the top: bright once won or picked up.
+  for (uint8_t i = 0; i < EGGS; ++i) {
+    const int16_t x = W / 2 - 18 + 18 * i;
+    if (loot.items[i].taken || (loot.saved >> i & 1)) {
+      drawPicture(d, *pictures.egg, x, 11, 16, false);
+    } else {
+      d.drawCircle(x, 11, 5, TFT_DARKGREY);
+    }
+  }
+  if (loot.freezeLeft > 0) {
+    snprintf(line, sizeof(line), "Time stop %u",
+             loot.freezeLeft * FRAME_MS / 1000 + 1);
+    label(d, line, W / 2, 26, TFT_WHITE);
+  }
 
   if (state == State::Choosing) {
     snprintf(line, sizeof(line), "%s Level %u %s", number > 1 ? "<" : " ",
@@ -285,9 +402,10 @@ void resetRunner(Runner& me) {
   me.jump = -1;
 }
 
-// One frame of running. True if the runner jumped.
+// One frame of running; `forward` is false while the watch holds the runner,
+// who can still move across and jump on the spot. True if the runner jumped.
 bool stepRunner(Runner& me, const run::Level& level, float speed,
-                Button pressed, Button held) {
+                Button pressed, Button held, bool forward) {
   const float step = held == Button::Button1   ? -STEP
                      : held == Button::Button4 ? STEP
                                                : 0.0f;
@@ -316,7 +434,7 @@ bool stepRunner(Runner& me, const run::Level& level, float speed,
   // In the air, letting go keeps going the same way.
   if (step != 0 || me.jump < 0) me.vx = step;
   me.across = fmodf(me.across + me.vx + run::RING, run::RING);
-  me.row += speed;
+  if (forward) me.row += speed;
 
   if (me.jump >= 0) {
     me.jump += speed;
@@ -349,6 +467,17 @@ void runFalconRun(TFT_eSPI& display) {
   uint16_t unlocked = loadUnlocked();
   uint16_t number = unlocked;  // 1 is the first level
   run::buildLevel(*level, number - 1);
+  GameAssetImage eggArt;
+  GameAssetImage watchArt;
+  // A missing picture leaves that thing unseen.
+  loadGameAssetImage("super/gold_egg.rgb565", "rgb565", eggArt);
+  loadGameAssetImage("super/pocket_watch.rgb565", "rgb565", watchArt);
+  const Pictures pictures = {&eggArt, &watchArt};
+  Item items[ITEMS];
+  placeItems(*level, items);
+  uint8_t savedEggs = loadEggs(number);
+  uint16_t freezeLeft = 0;
+  bool heldStill = false;  // the watch has taken hold
   Runner me;
   resetRunner(me);
   State state = State::Choosing;
@@ -363,6 +492,9 @@ void runFalconRun(TFT_eSPI& display) {
     resetRunner(me);
     view = 0;
     face = 0;
+    placeItems(*level, items);
+    savedEggs = loadEggs(number);
+    freezeLeft = 0;
   };
 
   while (true) {
@@ -389,10 +521,22 @@ void runFalconRun(TFT_eSPI& display) {
       const uint16_t before = number;
       if (pressed == Button::Button1 && number > 1) --number;
       if (pressed == Button::Button4 && number < unlocked) ++number;
-      if (number != before) run::buildLevel(*level, number - 1);
+      if (number != before) {
+        run::buildLevel(*level, number - 1);
+        restart();
+      }
       if (pressed == Button::Button3) state = State::Running;
     } else if (state == State::Running) {
-      if (stepRunner(me, *level, run::levelSpeed(number - 1), pressed, held)) {
+      // The watch takes hold once the runner is on the ground, so that one
+      // picked up in mid jump does not strand it over a gap.
+      if (freezeLeft == 0) {
+        heldStill = false;
+      } else if (me.jump < 0) {
+        heldStill = true;
+      }
+      if (heldStill) --freezeLeft;
+      if (stepRunner(me, *level, run::levelSpeed(number - 1), pressed, held,
+                     !heldStill)) {
         audioPlayTone(660, 15);
       }
       // Turn once the runner is properly past a corner, not on the line.
@@ -402,7 +546,35 @@ void runFalconRun(TFT_eSPI& display) {
         face = static_cast<uint8_t>(me.across / run::WIDTH) % 4;
       }
 
+      // Pick up whatever the runner is touching.
+      float up = 0;
+      if (me.jump >= 0) {
+        const float u = me.jump / run::JUMP_ROWS;
+        up = 4.0f * JUMP_HEIGHT * u * (1.0f - u);
+      }
+      for (uint8_t i = 0; i < ITEMS; ++i) {
+        Item& item = items[i];
+        if (item.taken || up > 0.9f ||
+            fabsf(me.row - (item.row + 0.5f)) > 0.6f ||
+            fabsf(remainderf(me.across - (item.tile + 0.5f), run::RING)) >
+                0.8f) {
+          continue;
+        }
+        item.taken = true;
+        if (i < EGGS) {
+          audioPlayTone(1568, 60);
+        } else {
+          freezeLeft = FREEZE_TICKS;
+          audioPlayTone(523, 120);
+        }
+      }
+
       if (me.row >= level->length) {
+        for (uint8_t i = 0; i < EGGS; ++i) {
+          if (items[i].taken) savedEggs |= 1 << i;
+        }
+        if (savedEggs != loadEggs(number)) saveEggs(number, savedEggs);
+        freezeLeft = 0;
         state = State::Cleared;
         wait = 10;
         if (number == unlocked && unlocked < UINT16_MAX) {
@@ -444,7 +616,7 @@ void runFalconRun(TFT_eSPI& display) {
 
     const auto scene = [&](TFT_eSPI& d) {
       drawScene(d, *level, me, view, falcon.pixels(), state, number, unlocked,
-                heldMs);
+                heldMs, {items, savedEggs, freezeLeft}, pictures);
     };
     if (!frame.created()) {
       scene(display);
@@ -465,6 +637,8 @@ void runFalconRun(TFT_eSPI& display) {
   audioEnd();
   frame.deleteSprite();
   falcon.release();
+  eggArt.release();
+  watchArt.release();
   waitForButtonRelease();
 }
 

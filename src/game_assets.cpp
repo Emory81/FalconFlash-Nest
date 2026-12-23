@@ -1094,6 +1094,8 @@ bool loadSuperFlashyGolfAssets(SuperFlashyAssets& assets, bool withSky) {
       load("super/frog_leaping.rgb565", "rgb565", assets.frogLeaping) &&
       load("golf/egg_up.rgb565", "rgb565", assets.golfEggUp) &&
       load("golf/egg_down.rgb565", "rgb565", assets.golfEggDown);
+  // The collectible egg: a missing picture only leaves it unseen.
+  if (ok) load("super/gold_egg.rgb565", "rgb565", assets.goldEgg);
   if (ok && withSky) {
     ok = load("super/sky.rle", "rle332", assets.sky);
   }

@@ -21,6 +21,8 @@ constexpr float JUMP_ROWS = 3.0f;
 
 struct Level {
   uint32_t rows[MAX_ROWS];  // bit n set: ring tile n is there
+  // The left tile of the pair that is always there in that row.
+  uint8_t path[MAX_ROWS];
   uint16_t length;
 };
 
@@ -70,6 +72,7 @@ inline void buildLevel(Level& level, uint16_t number) {
   for (uint16_t row = 0; row < level.length; ++row) {
     if (row < START_ROWS || row + END_ROWS >= level.length) {
       level.rows[row] = FULL_ROW;
+      level.path[row] = wrap(path);
       holeBits = 0;
       gapLeft = 0;
       continue;
@@ -82,6 +85,7 @@ inline void buildLevel(Level& level, uint16_t number) {
     }
     if (gapLeft > 0) {
       level.rows[row] = 0;
+      level.path[row] = wrap(path);
       if (--gapLeft == 0) {
         sinceGap = 0;
         calm = 4;  // room to land
@@ -110,6 +114,7 @@ inline void buildLevel(Level& level, uint16_t number) {
       floor |= 1UL << wrap(path) | 1UL << wrap(path + 1);
     }
     level.rows[row] = floor;
+    level.path[row] = wrap(path);
   }
 }
 

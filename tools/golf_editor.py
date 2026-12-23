@@ -56,7 +56,8 @@ PALETTE = [
                           ("U", "Up (stand on it)"),
                           ("V", "Down (stops rising)")]),
     ("Course", [("S", "Golf egg start"), ("F", "Hole"),
-                ("Q", "Secret hole (black flag)")]),
+                ("Q", "Secret hole (black flag)"),
+                ("E", "Golden egg (collectible)")]),
     ("Portals: two of a number are linked",
      [(d, f"Portal {d}") for d in golf.PORTALS]),
     ("Enemies", [("G", "Gorilla (hops)"), ("g", "Red gorilla (patrols)"),
@@ -131,7 +132,8 @@ class Art(birds.Art):
         self.tiles["ice"] = load("IceTile.png")
         self.golf_sprites = {
             "S": load("GolfEggUp.png", GOLF_ART), "G": load("Gorilla.png"),
-            "g": load("RedGorilla.png"), "f": load("GlowFrog.png")}
+            "g": load("RedGorilla.png"), "f": load("GlowFrog.png"),
+            "E": load("GoldenEgg.png")}
         self._joined = {}
 
     def joined(self, key, joins):
@@ -280,7 +282,7 @@ def portal_facing(at, x, y):
 
     def air(c, r):  # touching tiles of its own digit are part of it
         ch = at(c, r)
-        return ch == "." or ch in "SGgf" or (ch in golf.PORTALS and ch != mine)
+        return ch == "." or ch in "SGgfE" or (ch in golf.PORTALS and ch != mine)
     if not any(air(x + dx, y + dy) for dx, dy in
                ((-1, 0), (1, 0), (0, -1), (0, 1))):
         def air(c, r):  # boxed in: it points at a background tile instead
@@ -296,7 +298,7 @@ def portal_backing(at, x, y, kinds="WHX=YDCI"):
     around = [at(x - 1, y), at(x + 1, y), at(x, y - 1), at(x, y + 1)]
     around = ["H" if c == "h" else c for c in around]  # dirt background too
     mine = at(x, y)
-    air = sum(c == "." or c in "SGgf" or (c in golf.PORTALS and c != mine)
+    air = sum(c == "." or c in "SGgfE" or (c in golf.PORTALS and c != mine)
               for c in around)
     best, most = None, 0
     for want in kinds:
@@ -323,7 +325,7 @@ def make_look(grid):
         ch = at(x, y)
         if ch in golf.PORTALS:
             return portal_backing(at, x, y)
-        if ch in "SGgf":  # these only sit in front of dirt or white
+        if ch in "SGgfE":  # these only sit in front of dirt or white
             return portal_backing(at, x, y, "WHw")
         if ch in "FQ":
             left = x - 1 if at(x - 1, y) == ch else x
@@ -710,7 +712,7 @@ class Editor:
                              ("4", ("B",)), ("5", ("C",)), ("6", ("W",)),
                              ("7", ("~", "w")), ("r", ("/", "\\")), ("d", ("D",)), ("i", ("I",)),
                              ("s", ("S",)), ("h", ("F", "Q")),
-                             ("g", ("G", "g")), ("f", ("f",))):
+                             ("g", ("G", "g")), ("f", ("f",)), ("o", ("E",))):
             shortcut(key, lambda c=choices: self.choose(*c))
         # arrow keys pick the direction block pointing that way
         for key, ch in (("Right", "R"), ("Left", "L"), ("Up", "U"),

@@ -39,6 +39,7 @@ build up; new holes start 24 rows tall.
 | `G` | gorilla: stays in place and hops now and then |
 | `g` | red gorilla: walks back and forth (up to 6 tiles each way from where you draw it) and hops too |
 | `f` | frog: jumps straight up and down |
+| `E` | golden egg: touch it to collect it (any number; kept once the hole is finished with it) |
 
 All of `X`, `D`, `H`, `B`, `C`, `Y` and `=` are solid, and so are the ramps. The egg bounces off the sides of the
 map and its top; falling off the bottom starts the hole over, with the flap
@@ -114,7 +115,7 @@ and left-drag to move them (Delete removes them). The wheel scrolls up and down
 (Shift for sideways), Ctrl+wheel zooms. Keys pick blocks: `1` grass
 (again for sand), `2` dirt, `3` wood, `4` brick, `5` cloud, `6` white
 background, `7` water, `R` 45 degree ramp (again for the other way), `D` dark grass, `S` start, `H` hole (again for the secret one), `G` gorilla (again
-for red), `F` frog. Set the par numbers and the secret exit at the top, and
+for red), `F` frog, `O` golden egg. Set the par numbers and the secret exit at the top, and
 *Resize* changes the width. *New* starts the next free level number, and *Check*
 runs the same test as the build.
 

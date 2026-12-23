@@ -9,6 +9,7 @@
 #include <cstring>
 #include <new>
 #include <memory>
+#include <vector>
 
 #include "audio/audio_helper.h"
 #include "game_assets.h"
@@ -429,14 +430,18 @@ constexpr uint8_t DASH_RING_GAP = 2;
 constexpr uint8_t DASH_BURST_TICKS =  // the firing pose is held
     DASH_CHARGE_TICKS + (DASH_RINGS - 1) * DASH_RING_GAP + 3;
 constexpr uint8_t DASH_MAX_RINGS = 9;
-constexpr float DASH_MAGE_VANISH_X = 70.0f;  // ahead of the bird
+constexpr float DASH_MAGE_VANISH_X = 90.0f;  // ahead of the bird
 // Powerups: coins add to the score, a blue egg raises the jump for a while and
-// the watch stops the enemies moving (the ground still carries them along).
-constexpr uint32_t DASH_COIN_SCORE = 25;
+// the watch stops the enemies moving (the ground still carries them along) and
+// keeps the bird from being hurt.
+constexpr uint32_t DASH_COIN_SCORE = 100;
 constexpr float DASH_HIGH_JUMP = -12.0f;
 constexpr uint16_t DASH_HIGH_JUMP_TICKS = 8000 / 30;
 constexpr uint16_t DASH_FREEZE_TICKS = 5000 / 30;
 constexpr uint8_t DASH_MAX_PICKUPS = 4;
+// The bird stays safe this much longer, to get clear of a stopped enemy.
+constexpr uint16_t DASH_SHIELD_AFTER_TICKS = 20;
+constexpr uint8_t DASH_FADE_TICKS = 225 / 30;  // the raccoon dissolving
 
 enum class PickupKind : uint8_t { Coin, BlueEgg, Watch };
 
@@ -463,7 +468,26 @@ struct Obstacle {
   uint8_t age;  // frames into the frog's hop, or into the raccoon's burst
   bool owl;     // a flying one that is the cosmic owl
   bool mage;
+  float phase;   // how far along a red gorilla's sway is
+  uint8_t fade;  // frames left of the raccoon dissolving, 0 while it is whole
 };
+
+// A sprite as drawArt, with only `shown` sixteenths of its pixels, spread
+// evenly: a dissolve.
+void drawFading(TFT_eSPI& d, int16_t x, int16_t y, int16_t w, int16_t h,
+                const uint16_t* pixels, int shown) {
+  constexpr uint8_t ORDER[4][4] = {
+      {0, 8, 2, 10}, {12, 4, 14, 6}, {3, 11, 1, 9}, {15, 7, 13, 5}};
+  if (pixels == nullptr) return;
+  for (int16_t dy = 0; dy < h; ++dy) {
+    for (int16_t dx = 0; dx < w; ++dx) {
+      const uint16_t c = pixels[dy * w + dx];
+      if (c != SFB_TRANSPARENT && ORDER[dy % 4][dx % 4] < shown) {
+        d.drawPixel(x + dx, y + dy, c);
+      }
+    }
+  }
+}
 
 // The glow in front of the raccoon's staff, loading in from the staff outward.
 void drawStaffGlow(TFT_eSPI& d, int16_t x, int16_t y, uint8_t age) {
@@ -573,7 +597,7 @@ float frogLift(const Obstacle& o) {
 }
 
 float sway(const Obstacle& o) {
-  return o.red && !o.flying ? 14.0f * sinf(o.x / 24.0f) : 0.0f;
+  return o.red && !o.flying ? 14.0f * sinf(o.phase / 24.0f) : 0.0f;
 }
 
 // The best Runner score is kept in flash, so it survives powering off.
@@ -1648,6 +1672,70 @@ void saveGolfBest(uint8_t level, uint16_t best) {
   preferences.end();
 }
 
+// A golden egg in a hole. Its key is its place in the map, so the record of the
+// ones won stays right when a map is added to.
+struct GolfEgg {
+  uint16_t key;  // row * 512 + column
+  bool got;      // touched this time
+  bool saved;    // won before: drawn silver
+};
+
+// The keys of the eggs won in a hole.
+std::vector<uint16_t> loadGolfEggs(uint8_t level) {
+  char key[8];
+  snprintf(key, sizeof(key), "egg%u", level);
+  Preferences preferences;
+  preferences.begin("golf", true);
+  std::vector<uint16_t> won(preferences.getBytesLength(key) / sizeof(uint16_t));
+  if (!won.empty()) {
+    preferences.getBytes(key, won.data(), won.size() * sizeof(uint16_t));
+  }
+  preferences.end();
+  return won;
+}
+
+void saveGolfEggs(uint8_t level, const std::vector<GolfEgg>& eggs) {
+  std::vector<uint16_t> won;
+  bool more = false;
+  for (const GolfEgg& egg : eggs) {
+    if (egg.got || egg.saved) won.push_back(egg.key);
+    more |= egg.got && !egg.saved;
+  }
+  if (!more) return;
+  char key[8];
+  snprintf(key, sizeof(key), "egg%u", level);
+  Preferences preferences;
+  preferences.begin("golf", false);
+  preferences.putBytes(key, won.data(), won.size() * sizeof(uint16_t));
+  preferences.end();
+}
+
+bool golfEggWon(const std::vector<uint16_t>& won, uint16_t key) {
+  for (const uint16_t one : won) {
+    if (one == key) return true;
+  }
+  return false;
+}
+
+// A collectible egg with its cell's top left at (x, y).
+void drawGolfPrize(TFT_eSPI& d, int16_t x, int16_t y, bool silver) {
+  if (sfbGoldEgg == nullptr) return;
+  for (int16_t dy = 0; dy < 16; ++dy) {
+    for (int16_t dx = 0; dx < 16; ++dx) {
+      uint16_t color = sfbGoldEgg[dy * 16 + dx];
+      if (color == SFB_TRANSPARENT) continue;
+      if (silver) {
+        const uint16_t light = (((color >> 11) * 2) * 3 +
+                                ((color >> 5) & 0x3F) * 6 +
+                                (color & 0x1F) * 2) /
+                               11;
+        color = ((light >> 1) << 11) | (light << 5) | (light >> 1);
+      }
+      d.drawPixel(x + dx, y + dy, color);
+    }
+  }
+}
+
 void drawGolfSelect(TFT_eSPI& d, uint8_t chosen, const uint16_t* best) {
   drawSuperFlashySky(d, 0, W, H);
   for (int16_t x = 0; x < W; x += 16) {
@@ -1680,6 +1768,20 @@ void drawGolfSelect(TFT_eSPI& d, uint8_t chosen, const uint16_t* best) {
       snprintf(line, sizeof(line), "Best %u", best[i]);
     }
     text(d, line, mid, y + 112, TFT_WHITE);
+    // Golden eggs won out of those in the hole, if it has any.
+    const std::vector<uint16_t> won = loadGolfEggs(i);
+    unsigned there = 0, have = 0;
+    for (int16_t row = 0; row < level.height; ++row) {
+      for (int16_t col = 0; col < level.columns; ++col) {
+        if (level.rows[row][col] != 'E') continue;
+        ++there;
+        have += golfEggWon(won, row * 512 + col);
+      }
+    }
+    if (there > 0) {
+      snprintf(line, sizeof(line), "Eggs %u/%u", have, there);
+      text(d, line, mid, y + 123, GOLF_GOLD);
+    }
   }
   text(d, "1/4 choose   3 play   hold 3 exit", W / 2, 194, TFT_BLACK);
   if (GOLF_COUNT > 3) {
@@ -2517,6 +2619,7 @@ void runRunner(TFT_eSPI& display) {
   Pickup pickups[DASH_MAX_PICKUPS] = {};
   uint32_t coinScore = 0;
   uint16_t freezeLeft = 0;  // frames the watch still holds the enemies
+  uint16_t shieldLeft = 0;  // and frames the bird cannot be hurt
   uint16_t jumpLeft = 0;    // and frames the blue egg's jump lasts
   uint32_t animation = 0;   // the distance, but it stops with the watch
   float y = GROUND_Y, vy = 0;
@@ -2542,6 +2645,7 @@ void runRunner(TFT_eSPI& display) {
         for (auto& item : pickups) item.active = false;
         coinScore = 0;
         freezeLeft = 0;
+        shieldLeft = 0;
         jumpLeft = 0;
         y = GROUND_Y;
         vy = 0;
@@ -2571,6 +2675,7 @@ void runRunner(TFT_eSPI& display) {
       stride += speed / 12.0f;
       const bool frozen = freezeLeft > 0;
       if (frozen) --freezeLeft;
+      if (shieldLeft > 0) --shieldLeft;
       if (jumpLeft > 0) --jumpLeft;
       if (!frozen) animation += static_cast<uint32_t>(speed);
 
@@ -2604,7 +2709,7 @@ void runRunner(TFT_eSPI& display) {
                                              : sfbGorillaHeight),
                !frog && !owl && !mage && random(3) == 0, frog,
                static_cast<uint8_t>(frog ? random(DASH_FROG_TICKS) : 0), owl,
-               mage};
+               mage, static_cast<float>(W) + lead, 0};
           nextGap = speed * 30 + 60 + random(100) + lead;
           // Sometimes a powerup, in the clear stretch after this enemy.
           if (random(100) < 45) {
@@ -2631,10 +2736,18 @@ void runRunner(TFT_eSPI& display) {
         if (!o.active) continue;
         o.x -= speed;
         if (o.x + o.w < 0) o.active = false;
-        // The raccoon is gone before it reaches the bird.
-        if (o.mage && o.x <= x + DASH_MAGE_VANISH_X) {
-          o.active = false;
-          continue;
+        if (!frozen) o.phase -= speed;
+        // The raccoon dissolves before it reaches the bird, unless the watch
+        // has stopped it.
+        if (o.mage && !frozen) {
+          if (o.fade > 0) {
+            if (--o.fade == 0) {
+              o.active = false;
+              continue;
+            }
+          } else if (o.x <= x + DASH_MAGE_VANISH_X) {
+            o.fade = DASH_FADE_TICKS;
+          }
         }
         if (o.frog && !frozen) o.age = (o.age + 1) % DASH_FROG_TICKS;
         // age counts 1.. through the one burst, and stops past its end.
@@ -2656,7 +2769,7 @@ void runRunner(TFT_eSPI& display) {
             o.flying ? GROUND_Y - FLY_HEIGHT : GROUND_Y - frogLift(o);
         // A few pixels of grace around the enemies' pictures.
         const float at = o.x + sway(o);
-        if (!o.mage && at + 3 < x + 24 && at + o.w - 3 > x + 8 &&
+        if (shieldLeft == 0 && !o.mage && at + 3 < x + 24 && at + o.w - 3 > x + 8 &&
             top < bottom - 1 && y > bottom - o.h + 3) {
           over = true;
         }
@@ -2667,7 +2780,7 @@ void runRunner(TFT_eSPI& display) {
         r.x -= speed + (frozen ? 0.0f : DASH_RING_SPEED);
         if (r.x < -8) r.active = false;
         // Everywhere it passed this frame, so a fast one cannot skip the bird.
-        if (r.x - 3 < x + 24 && before + 3 > x + 8 && top < DASH_RING_Y + 5 &&
+        if (shieldLeft == 0 && r.x - 3 < x + 24 && before + 3 > x + 8 && top < DASH_RING_Y + 5 &&
             y > DASH_RING_Y - 5) {
           over = true;
         }
@@ -2689,6 +2802,7 @@ void runRunner(TFT_eSPI& display) {
             audioPlayTone(988, 80);
           } else {
             freezeLeft = DASH_FREEZE_TICKS;
+            shieldLeft = DASH_FREEZE_TICKS + DASH_SHIELD_AFTER_TICKS;
             audioPlayTone(523, 120);
           }
         }
@@ -2728,9 +2842,15 @@ void runRunner(TFT_eSPI& display) {
           const bool firing = o.age > 0 && o.age <= DASH_BURST_TICKS;
           const int16_t w = firing ? sfbMageFireWidth : sfbMageWidth;
           const int16_t left = ox - 2 - (w - sfbMageWidth);
-          drawArt(d, left, GROUND_Y - sfbMageHeight, w, sfbMageHeight,
-                  firing ? sfbMageFire : sfbMage);
-          if (firing) {
+          if (o.fade > 0) {
+            drawFading(d, left, GROUND_Y - sfbMageHeight, w, sfbMageHeight,
+                       firing ? sfbMageFire : sfbMage,
+                       o.fade * 16 / DASH_FADE_TICKS);
+          } else {
+            drawArt(d, left, GROUND_Y - sfbMageHeight, w, sfbMageHeight,
+                    firing ? sfbMageFire : sfbMage);
+          }
+          if (firing && o.fade == 0) {
             drawStaffGlow(d, left - sfbMageBlastWidth + 2, GROUND_Y - 21,
                           o.age - 1);
           }
@@ -2853,6 +2973,7 @@ void runFlashyGolf(TFT_eSPI& display) {
   GolfPortal portals[GOLF_MAX_PORTALS] = {};
   uint8_t portalCount = 0;
   bool secretExit = false;  // it went into the secret hole
+  std::vector<GolfEgg> eggs;  // the collectibles of the hole being played
   // The map is copied, as bricks break; the gorillas and frogs are lifted out.
   // Room for the biggest map, and for what is behind each ramp in it.
   size_t mostCells = 0;
@@ -2889,6 +3010,8 @@ void runFlashyGolf(TFT_eSPI& display) {
     holes[0].active = holes[1].active = false;
     portalCount = 0;
     secretExit = false;
+    eggs.clear();
+    const std::vector<uint16_t> won = loadGolfEggs(chosen);
     for (GolfFoe& foe : foes) foe.active = false, foe.carrier = 0;
     uint8_t foeCount = 0;
     for (int16_t row = 0; row < level.height; ++row) {
@@ -2897,7 +3020,11 @@ void runFlashyGolf(TFT_eSPI& display) {
         const bool foe = tile == 'G' || tile == 'g' || tile == 'f';
         const bool portal = tile >= '1' && tile <= '9';
         grid.cells[row * level.columns + col] =
-            tile == 'S' || foe || portal ? '.' : tile;
+            tile == 'S' || tile == 'E' || foe || portal ? '.' : tile;
+        if (tile == 'E') {
+          const uint16_t key = row * 512 + col;
+          eggs.push_back({key, false, golfEggWon(won, key)});
+        }
         if (tile == 'S') {
           ball = {col * 16 + 8.0f, (row + 1) * 16 - GOLF_R, 0, 0, 0, 1};
         } else if ((tile == 'F' || tile == 'Q') &&
@@ -2944,7 +3071,7 @@ void runFlashyGolf(TFT_eSPI& display) {
         GolfSlope ramp;
         const bool isRamp = golfSlope(tile, ramp);
         if (!(tile >= '1' && tile <= '9') && tile != 'S' && tile != 'G' &&
-            tile != 'g' && tile != 'f' && !isRamp) {
+            tile != 'g' && tile != 'f' && tile != 'E' && !isRamp) {
           continue;
         }
         const int nearC[4] = {col - 1, col + 1, col, col};
@@ -2958,7 +3085,7 @@ void runFlashyGolf(TFT_eSPI& display) {
           // 0 is open air; anything else that is not a backing is neutral
           kind[i] = strchr("XYDIHWw=C", c) != nullptr ? c
                     : (c == '.' || c == 'S' || c == 'G' || c == 'g' ||
-                       c == 'f' || (c >= '1' && c <= '9' && c != tile))
+                       c == 'f' || c == 'E' || (c >= '1' && c <= '9' && c != tile))
                         ? 0
                         : 1;
         }
@@ -3126,6 +3253,14 @@ void runFlashyGolf(TFT_eSPI& display) {
       tilt *= 0.75f;
     }
     if (!sunk) {
+      for (GolfEgg& egg : eggs) {
+        if (!egg.got &&
+            fabsf(ball.x - ((egg.key % 512) * 16 + 8)) < 12.0f &&
+            fabsf(ball.y - ((egg.key / 512) * 16 + 8)) < 13.0f) {
+          egg.got = true;
+          audioPlayTone(1568, 60);
+        }
+      }
       int8_t into = -1;
       for (uint8_t i = 0; i < 2; ++i) {
         if (holes[i].active && ball.x > holes[i].x + 4 &&
@@ -3143,6 +3278,7 @@ void runFlashyGolf(TFT_eSPI& display) {
           best[chosen] = flaps;
           saveGolfBest(chosen, flaps);
         }
+        saveGolfEggs(chosen, eggs);
         audioPlayTone(flaps <= level.silver ? 1320 : 880, 200);
       } else if (ball.drowned || ball.y > level.height * 16 + 20) {
         // in water or down a pit: the hole starts over
@@ -3210,6 +3346,12 @@ void runFlashyGolf(TFT_eSPI& display) {
         }
       }
 
+      for (const GolfEgg& egg : eggs) {
+        if (egg.got) continue;
+        drawGolfPrize(d, (egg.key % 512) * 16 - left, (egg.key / 512) * 16 - up,
+                      egg.saved);
+      }
+
       // The golf egg, its wings down for a moment after each flap. The middle
       // of its picture sits a pixel high so the egg rests on the ground.
       drawGolfEgg(d, lroundf(ball.x) - left, lroundf(ball.y) - 1 - up, tilt,
@@ -3230,6 +3372,14 @@ void runFlashyGolf(TFT_eSPI& display) {
       snprintf(line, sizeof(line), "%u", level.silver);
       text(d, line, W - 22, 9, TFT_BLACK, 1, ML_DATUM);
       text(d, "1/4 flap  2 restart  3 levels", W / 2, 22, TFT_BLACK);
+      if (!eggs.empty()) {
+        unsigned have = 0;
+        for (const GolfEgg& egg : eggs) have += egg.got || egg.saved;
+        drawGolfPrize(d, 4, 28, false);
+        snprintf(line, sizeof(line), "%u/%u", have,
+                 static_cast<unsigned>(eggs.size()));
+        text(d, line, 22, 36, TFT_BLACK, 1, ML_DATUM);
+      }
 
       if (sunk) {
         d.fillRoundRect(40, 60, W - 80, 110, 8, TFT_BLACK);

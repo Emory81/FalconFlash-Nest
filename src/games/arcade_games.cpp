@@ -3333,14 +3333,19 @@ void drawFlashyGolfIcon(TFT_eSPI& d, int16_t x, int16_t y) {
   // black, so without this the golf picture has no background.
   const int16_t left = x + 8;
   drawSuperFlashySkyThumbnail(d, left, y, 80, 58);
-  for (int16_t i = 0; i < 5; ++i) {
-    drawArt(d, left + i * 16, y + 42, 16, 16, sfbGrass);
+  // Far off: the top of a hill, and the flag on it.
+  for (int16_t row = 46; row < 58; ++row) {
+    const float rise = (59 - row) / 13.0f;
+    const int16_t half = lroundf(27.0f * sqrtf(max(0.0f, 1.0f - rise * rise)));
+    const int16_t from = 77 - half;
+    d.drawFastHLine(left + from, y + row, min<int16_t>(80, 77 + half) - from,
+                    0x4D2A);
   }
-  d.fillRect(left + 32, y + 50, 16, 8, TFT_BLACK);
-  d.fillRect(left + 39, y + 16, 2, 42, TFT_WHITE);
-  d.fillTriangle(left + 41, y + 16, left + 41, y + 28, left + 54, y + 22,
+  d.drawFastVLine(left + 66, y + 26, 22, TFT_WHITE);
+  d.fillTriangle(left + 67, y + 26, left + 67, y + 33, left + 76, y + 29,
                  TFT_RED);
-  drawArt(d, left + 6, y + 26, 20, 16, golfEggUp);
+  // Close up: the golf egg, three times its size.
+  drawArt(d, left + 1, y + 7, 20, 16, golfEggUp, false, 60, 48);
 }
 
 void drawRockPaperScissorsIcon(TFT_eSPI& d, int16_t x, int16_t y) {

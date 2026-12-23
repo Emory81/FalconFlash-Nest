@@ -10,7 +10,6 @@
 #include "games/flappy_bird.h"
 #include "games/falcon_run.h"
 #include "games/gallery.h"
-#include "games/guitar_hero.h"
 #include "input/button_input.h"
 #include "network/device_network.h"
 #include "power/battery_monitor.h"
@@ -30,14 +29,13 @@ constexpr int16_t TILE_TOP = 36;
 constexpr const char* GAME_NAMES[] = {
     "Flappy Falcon", "Flashy Birds", "Flashy Golf",
     "Falcon Run",    "Flashy Dash",  "Tic Tac Toe",
-    "Rock Paper",    "Brick Breaker", "Guitar Hero",
-    "Pong",          "Checkers",     "Chess",
-    "Gallery"};
+    "Rock Paper",    "Brick Breaker", "Pong",
+    "Checkers",      "Chess",        "Gallery"};
 constexpr uint8_t GAME_COUNT = sizeof(GAME_NAMES) / sizeof(GAME_NAMES[0]);
 constexpr uint8_t VISIBLE_ROWS = 2;
 
 // BTN2 switches modes. Two-player mode lists only the games that have it.
-constexpr uint8_t TWO_PLAYER_GAMES[] = {5, 6, 9, 10, 11};
+constexpr uint8_t TWO_PLAYER_GAMES[] = {5, 6, 8, 9, 10};
 bool twoPlayer = false;
 
 uint8_t listedCount() {
@@ -69,19 +67,6 @@ int16_t tileY(uint8_t index) {
   return TILE_TOP + (index / 3 - topRow) * (TILE_HEIGHT + TILE_GAP);
 }
 
-void drawGuitarIcon(TFT_eSPI& display, int16_t x, int16_t y) {
-  display.fillRoundRect(x + 27, y + 3, 14, 42, 4, TFT_DARKGREY);
-  display.drawRoundRect(x + 27, y + 3, 14, 42, 4, TFT_WHITE);
-  display.fillCircle(x + 34, y + 42, 12, TFT_RED);
-  display.drawCircle(x + 34, y + 42, 12, TFT_WHITE);
-  display.drawFastVLine(x + 31, y + 8, 31, TFT_WHITE);
-  display.drawFastVLine(x + 37, y + 8, 31, TFT_WHITE);
-  display.drawFastHLine(x + 28, y + 14, 12, TFT_YELLOW);
-  display.drawFastHLine(x + 28, y + 23, 12, TFT_YELLOW);
-  display.fillCircle(x + 57, y + 12, 4, TFT_YELLOW);
-  display.fillCircle(x + 67, y + 28, 4, TFT_CYAN);
-}
-
 void drawBrickBreakerIcon(TFT_eSPI& display, int16_t x, int16_t y) {
   display.fillRect(x + 10, y + 7, 20, 7, TFT_RED);
   display.fillRect(x + 33, y + 7, 20, 7, TFT_YELLOW);
@@ -89,6 +74,9 @@ void drawBrickBreakerIcon(TFT_eSPI& display, int16_t x, int16_t y) {
   display.fillCircle(x + 39, y + 31, 4, TFT_WHITE);
   display.fillRoundRect(x + 25, y + 38, 28, 5, 2, TFT_BLUE);
 }
+
+void drawScaledFlappySprite(TFT_eSPI& display, const FlappyAssets& assets,
+                            int16_t x, int16_t y, int16_t size);
 
 void drawGameIcon(TFT_eSPI& display, uint8_t index, const FlappyAssets& assets,
                   int16_t x, int16_t y) {
@@ -101,6 +89,8 @@ void drawGameIcon(TFT_eSPI& display, uint8_t index, const FlappyAssets& assets,
       break;
     case 3:
       drawFalconRunIcon(display, x, y);
+      // The Flappy Falcon in mid jump down the tunnel.
+      drawScaledFlappySprite(display, assets, x + 36, y + 18, 34);
       break;
     case 4:
       drawRunnerThumbnail(display, assets.birdOpen.pixels(), x + 8, y);
@@ -115,18 +105,15 @@ void drawGameIcon(TFT_eSPI& display, uint8_t index, const FlappyAssets& assets,
       drawBrickBreakerIcon(display, x, y);
       break;
     case 8:
-      drawGuitarIcon(display, x, y);
-      break;
-    case 9:
       drawPongIcon(display, x, y);
       break;
-    case 10:
+    case 9:
       drawCheckersIcon(display, x, y);
       break;
-    case 11:
+    case 10:
       drawChessIcon(display, x, y);
       break;
-    case 12:  // its picture is 72 x 40: centered in the tile
+    case 11:  // its picture is 72 x 40: centered in the tile
       drawGalleryIcon(display, x + 10, y + 7);
       break;
     default:
@@ -345,18 +332,15 @@ void launchSelectedGame(TFT_eSPI& display, uint8_t selectedIndex) {
       runBrickBreaker(display);
       break;
     case 8:
-      runGuitarHero(display);
-      break;
-    case 9:
       runPong(display, twoPlayer);
       break;
-    case 10:
+    case 9:
       runCheckers(display, twoPlayer);
       break;
-    case 11:
+    case 10:
       runChess(display, twoPlayer);
       break;
-    case 12:
+    case 11:
       runGallery(display);
       break;
   }

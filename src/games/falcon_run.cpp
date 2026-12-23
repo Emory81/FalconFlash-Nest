@@ -480,10 +480,10 @@ void drawFalconRunIcon(TFT_eSPI& d, int16_t x, int16_t y) {
     d.fillTriangle(ax, ay, bx, by, cx, cy, color);
     d.fillTriangle(ax, ay, cx, cy, ex, ey, color);
   };
-  wall(left, b, r, b, ir, ib, il, ib, 0xAD55);   // floor
-  wall(left, y, left, b, il, ib, il, it, 0x630C);  // left
-  wall(r, y, r, b, ir, ib, ir, it, 0x630C);      // right
-  wall(left, y, r, y, ir, it, il, it, 0x8410);   // ceiling
+  wall(left, b, r, b, ir, ib, il, ib, 0x5D1D);   // floor
+  wall(left, y, left, b, il, ib, il, it, 0x2B16);  // left
+  wall(r, y, r, b, ir, ib, ir, it, 0x2B16);      // right
+  wall(left, y, r, y, ir, it, il, it, 0x3BD9);   // ceiling
   for (int16_t i = 1; i < 4; ++i) {
     d.drawLine(left + i * 20, b, il + i * 5, ib, TFT_BLACK);
     d.drawLine(left + i * 20, y, il + i * 5, it, TFT_BLACK);
@@ -493,9 +493,4 @@ void drawFalconRunIcon(TFT_eSPI& d, int16_t x, int16_t y) {
        y + 45, TFT_BLACK);
   wall(left + 8, y + 14, left + 18, y + 20, left + 18, y + 32, left + 8,
        y + 34, TFT_BLACK);
-  // A small runner in mid jump.
-  d.fillCircle(left + 52, y + 36, 6, TFT_ORANGE);
-  d.fillCircle(left + 52, y + 28, 4, TFT_YELLOW);
-  d.drawLine(left + 49, y + 41, left + 47, y + 45, TFT_YELLOW);
-  d.drawLine(left + 55, y + 41, left + 57, y + 45, TFT_YELLOW);
 }

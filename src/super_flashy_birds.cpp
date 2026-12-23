@@ -68,8 +68,6 @@ int16_t worldW() { return level->tiles * TILE; }
 constexpr uint16_t SKY = 0x5DFF;
 
 constexpr uint32_t FRAME_MS = 30;
-constexpr uint8_t MAX_SKIPPED = 2;    // ticks in a row without drawing
-constexpr uint32_t MAX_CATCH_UP = 4;  // ticks owed before they are dropped
 constexpr uint32_t DOUBLE_PRESS_MS = 750;
 constexpr uint32_t RUN_HOLD_MS = 1000;  // holding a direction starts a run
 constexpr uint32_t MOMENTUM_GRACE_MS = 350;
@@ -6283,7 +6281,6 @@ void runSuperFlashyBirds(TFT_eSPI& display) {
   uint32_t lastTick = millis();
   bool gliding = false;       // toggled by jump in the air; ends on landing
   uint32_t lastFrame = millis();
-  uint8_t skipped = 0;  // ticks in a row that were not drawn
   Button pendingDirection = Button::None;
   bool pendingJump = false;
   bool pendingCrouch = false;
@@ -6389,11 +6386,7 @@ void runSuperFlashyBirds(TFT_eSPI& display) {
       delay(2);
       continue;
     }
-    // One tick of the game every FRAME_MS, however long drawing takes: when
-    // ticks are owed, they run without drawing so the game does not slow down.
-    // After a long stall the owed ones are dropped instead.
-    lastFrame = now - lastFrame > MAX_CATCH_UP * FRAME_MS ? now
-                                                          : lastFrame + FRAME_MS;
+    lastFrame = now;
 
     // Level and total timers (a long stall, like the end of level screen,
     // does not count).
@@ -6832,12 +6825,7 @@ void runSuperFlashyBirds(TFT_eSPI& display) {
     const auto drawScene = [&](TFT_eSPI& target) {
       drawFrame(target, p, gorillas, cameraX, cameraY, worldH, hud);
     };
-    const bool behind =
-        millis() - lastFrame >= FRAME_MS && skipped < MAX_SKIPPED;
-    skipped = behind ? skipped + 1 : 0;
-    if (behind) {
-      // Draw on a later tick.
-    } else if (fullFrame) {
+    if (fullFrame) {
       gClipTop = 0;
       gClipBottom = screenH;
       drawScene(frame);

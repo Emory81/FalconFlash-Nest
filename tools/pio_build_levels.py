@@ -17,7 +17,7 @@ if build_levels.main(["--quiet"]) != 0 or build_golf.main(["--quiet"]) != 0:
 # The size PlatformIO reports leaves out the image headers and padding, so it can
 # pass a firmware that does not fit its partition, and the board then only
 # restarts. Check the file that is actually flashed.
-APP_PARTITION_BYTES = 0x140000  # app0 in default.csv
+APP_PARTITION_BYTES = 0x180000  # app0 in partitions.csv
 
 
 def check_image_size(source, target, env):

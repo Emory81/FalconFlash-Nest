@@ -639,6 +639,8 @@ constexpr float GOLF_FLAP_PUSH = 0.9f;  // from standing
 constexpr float GOLF_BUILD = 0.3f;
 constexpr float GOLF_TURN_KEEP = 0.35f;  // of the speed the other way
 constexpr uint8_t GOLF_THRUST_FRAMES = 6;
+// Holding 1 or 4 down flaps again this often.
+constexpr uint8_t GOLF_REPEAT_FRAMES = 8;
 constexpr float GOLF_THRUST_UP = 0.08f;
 constexpr float GOLF_THRUST_ACROSS = 0.04f;
 constexpr uint8_t GOLF_STEPS = 3;  // collision checks per frame
@@ -3012,6 +3014,7 @@ void runFlashyGolf(TFT_eSPI& display) {
   uint8_t portalCount = 0;
   bool secretExit = false;  // it went into the secret hole
   std::vector<GolfEgg> eggs;  // the collectibles of the hole being played
+  uint8_t heldFlap = 0;       // frames since the held button last flapped
   // The map is copied, as bricks break; the gorillas and frogs are lifted out.
   // Room for the biggest map, and for what is behind each ramp in it.
   size_t mostCells = 0;
@@ -3254,8 +3257,13 @@ void runFlashyGolf(TFT_eSPI& display) {
     } else if (in.pressed == Button::Button2) {
       start();
     } else if (in.pressed == Button::Button1 ||
-               in.pressed == Button::Button4) {
-      const int8_t side = in.pressed == Button::Button4 ? 1 : -1;
+               in.pressed == Button::Button4 ||
+               ((in.held == Button::Button1 || in.held == Button::Button4) &&
+                ++heldFlap >= GOLF_REPEAT_FRAMES)) {
+      const Button flapping =
+          in.pressed != Button::None ? in.pressed : in.held;
+      const int8_t side = flapping == Button::Button4 ? 1 : -1;
+      heldFlap = 0;
       golfFlap(ball, side);
       tilt += side * 0.35f;  // the flap throws it over that way
       if (flaps < 999) ++flaps;

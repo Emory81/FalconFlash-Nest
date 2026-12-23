@@ -84,7 +84,7 @@ struct Point {
 constexpr uint8_t EGGS = 3;
 constexpr uint8_t ITEMS = EGGS + 1;  // the watch is the last
 constexpr uint8_t ITEM_PERCENT[ITEMS] = {25, 55, 80, 40};  // how far down
-constexpr uint16_t FREEZE_TICKS = 5000 / FRAME_MS;
+constexpr uint16_t FREEZE_TICKS = 3000 / FRAME_MS;
 
 struct Item {
   uint16_t row;
@@ -92,8 +92,11 @@ struct Item {
   bool taken;
 };
 
-// Lay them on the safe path, clear of the gaps right across.
-void placeItems(const run::Level& level, Item (&items)[ITEMS]) {
+// The eggs are each on a different face of the tunnel (floor, a wall, the
+// ceiling), in the middle of it; which three turns with the level. The watch is
+// on the safe path. To get to an egg, floor is laid from the path across to it
+// and back over the rows around it.
+void placeItems(run::Level& level, uint16_t number, Item (&items)[ITEMS]) {
   for (uint8_t i = 0; i < ITEMS; ++i) {
     uint16_t row = level.length * ITEM_PERCENT[i] / 100;
     while (row + 1 < level.length &&
@@ -101,7 +104,27 @@ void placeItems(const run::Level& level, Item (&items)[ITEMS]) {
             level.rows[row - 2] == 0)) {
       ++row;
     }
-    items[i] = {row, run::wrap(level.path[row] + (i & 1)), false};
+    if (i >= EGGS) {
+      items[i] = {row, run::wrap(level.path[row] + 1), false};
+      continue;
+    }
+    const uint8_t face = (number + i) % 4;
+    const uint8_t tile = face * run::WIDTH + run::WIDTH / 2;
+    items[i] = {row, tile, false};
+    // The short way round from the path, a tile of sideways for each row.
+    const int away = (tile - level.path[row] + run::RING * 3 / 2) % run::RING -
+                     run::RING / 2;
+    const int reach = abs(away) + 2;
+    for (int step = -reach; step <= reach; ++step) {
+      const int at = row + step;
+      if (at < 0 || at >= level.length || level.rows[at] == 0) continue;
+      // Tiles from the egg toward the path, growing with the rows from it.
+      const int back = min<int>(max(0, abs(step) - 1), abs(away));
+      const int here = tile - (away < 0 ? -back : back);
+      for (int wide = -1; wide <= 1; ++wide) {
+        level.rows[at] |= 1UL << run::wrap(here + wide);
+      }
+    }
   }
 }
 
@@ -385,7 +408,7 @@ void drawScene(TFT_eSPI& d, const run::Level& level, const Runner& me,
   } else if (state == State::Lost) {
     panel(d, "Lost in space", "3: try again");
   } else if (state == State::Cleared) {
-    panel(d, "Level clear!", "3: next level");
+    panel(d, "Level clear!", "3: next level   1/4: levels");
   }
 
   if (heldMs >= EXIT_SHOW_MS) {
@@ -474,7 +497,7 @@ void runFalconRun(TFT_eSPI& display) {
   loadGameAssetImage("super/pocket_watch.rgb565", "rgb565", watchArt);
   const Pictures pictures = {&eggArt, &watchArt};
   Item items[ITEMS];
-  placeItems(*level, items);
+  placeItems(*level, number, items);
   uint8_t savedEggs = loadEggs(number);
   uint16_t freezeLeft = 0;
   bool heldStill = false;  // the watch has taken hold
@@ -492,7 +515,8 @@ void runFalconRun(TFT_eSPI& display) {
     resetRunner(me);
     view = 0;
     face = 0;
-    placeItems(*level, items);
+    run::buildLevel(*level, number - 1);
+    placeItems(*level, number, items);
     savedEggs = loadEggs(number);
     freezeLeft = 0;
   };
@@ -601,6 +625,12 @@ void runFalconRun(TFT_eSPI& display) {
         state = State::Lost;
         wait = 5;
       }
+    } else if (state == State::Cleared && wait == 0 &&
+               (pressed == Button::Button1 || pressed == Button::Button4)) {
+      // To level select, with the next level picked.
+      if (number < unlocked) run::buildLevel(*level, ++number - 1);
+      restart();
+      state = State::Choosing;
     } else if (wait == 0 && (pressed == Button::Button3 ||
                              pressed == Button::Button2)) {
       if (state == State::Cleared && number < unlocked) {

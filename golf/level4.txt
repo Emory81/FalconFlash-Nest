@@ -1,16 +1,16 @@
 par 5 7
-......B.............B..XXXXXXXXXXX.XXXXXXXXXXXXXXXXXXXXXX..XXXXXX
+......B.............B..XXXXXXXXXXXEXXXXXXXXXXXXXXXXXXXXXX..XXXXXX
 ......B.............B..XHHHHHHHHH1.XHHHHHHHHHHHHHHHHHHHHX..XHHHHX
 ......B...BBBBBBB...B..XHHHHHHHHHX.XHHXX2XXHHHHHHHHHHHHHX..XXXXXX
 ......B...B3B1B2B...B..XHHHHHHHHHX.XHHX...XHHHHHHHHHHHHHX........
 ......B...BBBBBBB...B..XHHHHHHHHHX.XHHX...XHHHHHHHHHHHHHX........
 ......B.............B..XHHHHHHHHHX.XXXX...XHHHHHXXXXXHHHX........
 ......B.............B..XXXXXXXXXXX........XHHHHHX...XHHHX........
-......B.............B.....................XXXXXXX...XHHHX..XXQQXX
-......B.............B...............................XHHHX..XHHHHX
-......B..../XXX\....B............../XX\.............XHHHX..XHHHHX
-...........XHHHX........abXXXXXXX..XHHX.............XXXXX..XHHHHX
-..S........XHHHX........XHHHHHHHX~~XHHX..XXXFFXXX..........XHHHHX
-XXXcd...abXXHHHXXcd.....XHHHHHHHX~~XHHX~~XHHHHHH3..........XHHHHX
-XHHHX...XHHHHHHHHHX.....XHHHHHHHX~~XHHX~~XHHHHHHX..........XHHHHX
-XHHHX...XHHHHHHHHHX.....XHHHHHHHX~~XHHX~~XHHHHHHXYYYDDDDDYYXHHHHX
+......B.............B.....................XXXXXXX...XHHHX..XXQQX.
+......B.............B...............................XHHHX..XHHHX.
+......B..../XXX\....B............../XX\.............XHHHX..XHHHX.
+...........XHHHX........abXXXXXXX..XHHX.............XXXXX..XHHHX.
+..S........XHHHX........XHHHHHHHX~~XHHX..XXXFFXXX..........XHHHX.
+XXXcd...abXXHHHXXcd.....XHHHHHHHX~~XHHX~~XHHHHHH3..........XHHHX.
+XHHHX...XHHHHHHHHHX.....XHHHHHHHX~~XHHX~~XHHHHHHX..........XHHHX.
+XHHHX...XHHHHHHHHHX.....XHHHHHHHX~~XHHX~~XHHHHHHXYYYDDDDDYYXHHHXE

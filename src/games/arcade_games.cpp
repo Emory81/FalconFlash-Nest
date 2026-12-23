@@ -1717,23 +1717,50 @@ bool golfEggWon(const std::vector<uint16_t>& won, uint16_t key) {
   return false;
 }
 
-// A collectible egg with its cell's top left at (x, y).
-void drawGolfPrize(TFT_eSPI& d, int16_t x, int16_t y, bool silver) {
+// A collectible egg `size` square with its top left at (x, y): gold, silver
+// once already won, or dark for one still missing.
+enum class EggShade : uint8_t { Gold, Silver, Dark };
+
+void drawGolfPrize(TFT_eSPI& d, int16_t x, int16_t y, EggShade shade,
+                   int16_t size = 16) {
   if (sfbGoldEgg == nullptr) return;
-  for (int16_t dy = 0; dy < 16; ++dy) {
-    for (int16_t dx = 0; dx < 16; ++dx) {
-      uint16_t color = sfbGoldEgg[dy * 16 + dx];
+  for (int16_t dy = 0; dy < size; ++dy) {
+    for (int16_t dx = 0; dx < size; ++dx) {
+      uint16_t color = sfbGoldEgg[dy * 16 / size * 16 + dx * 16 / size];
       if (color == SFB_TRANSPARENT) continue;
-      if (silver) {
+      if (shade == EggShade::Silver) {
         const uint16_t light = (((color >> 11) * 2) * 3 +
                                 ((color >> 5) & 0x3F) * 6 +
                                 (color & 0x1F) * 2) /
                                11;
         color = ((light >> 1) << 11) | (light << 5) | (light >> 1);
+      } else if (shade == EggShade::Dark) {
+        color = (((color >> 11) * 2 / 5) << 11) |
+                ((((color >> 5) & 0x3F) * 2 / 5) << 5) | ((color & 0x1F) * 2 / 5);
       }
       d.drawPixel(x + dx, y + dy, color);
     }
   }
+}
+
+// Whether a hole's secret exit has been gone into.
+bool loadGolfSecret(uint8_t level) {
+  char key[8];
+  snprintf(key, sizeof(key), "sec%u", level);
+  Preferences preferences;
+  preferences.begin("golf", true);
+  const bool found = preferences.getBool(key, false);
+  preferences.end();
+  return found;
+}
+
+void saveGolfSecret(uint8_t level) {
+  char key[8];
+  snprintf(key, sizeof(key), "sec%u", level);
+  Preferences preferences;
+  preferences.begin("golf", false);
+  preferences.putBool(key, true);
+  preferences.end();
 }
 
 void drawGolfSelect(TFT_eSPI& d, uint8_t chosen, const uint16_t* best) {
@@ -1753,34 +1780,45 @@ void drawGolfSelect(TFT_eSPI& d, uint8_t chosen, const uint16_t* best) {
     char line[24];
     snprintf(line, sizeof(line), "Level %u", i + 1);
     text(d, line, mid, y + 16, TFT_WHITE, 1);
+    // The black flag, once the secret exit has been found: on a patch of sky,
+    // as the card is black.
+    if (loadGolfSecret(i)) {
+      d.fillRect(x + 72, y + 6, 15, 20, 0x5DFF);
+      d.fillRect(x + 75, y + 8, 2, 16, TFT_WHITE);
+      d.fillTriangle(x + 77, y + 8, x + 77, y + 18, x + 85, y + 13, TFT_BLACK);
+    }
     const bool gold = best[i] != 0 && best[i] <= level.gold;
     const bool silver = best[i] != 0 && best[i] <= level.silver;
     golfStar(d, mid - 22, y + 46, 17, GOLF_GOLD, gold);
     golfStar(d, mid + 22, y + 46, 17, GOLF_SILVER, silver);
     snprintf(line, sizeof(line), "%u", level.gold);
-    text(d, line, mid - 22, y + 72, GOLF_GOLD);
+    text(d, line, mid - 22, y + 68, GOLF_GOLD);
     snprintf(line, sizeof(line), "%u", level.silver);
-    text(d, line, mid + 22, y + 72, GOLF_SILVER);
-    text(d, "flaps for par", mid, y + 88, TFT_LIGHTGREY);
+    text(d, line, mid + 22, y + 68, GOLF_SILVER);
+    text(d, "flaps for par", mid, y + 82, TFT_LIGHTGREY);
     if (best[i] == 0) {
       snprintf(line, sizeof(line), "Best --");
     } else {
       snprintf(line, sizeof(line), "Best %u", best[i]);
     }
-    text(d, line, mid, y + 112, TFT_WHITE);
-    // Golden eggs won out of those in the hole, if it has any.
+    text(d, line, mid, y + 100, TFT_WHITE);
+    // Its golden eggs: bright if won, dark if not.
     const std::vector<uint16_t> won = loadGolfEggs(i);
-    unsigned there = 0, have = 0;
+    std::vector<bool> have;
     for (int16_t row = 0; row < level.height; ++row) {
       for (int16_t col = 0; col < level.columns; ++col) {
         if (level.rows[row][col] != 'E') continue;
-        ++there;
-        have += golfEggWon(won, row * 512 + col);
+        have.push_back(golfEggWon(won, row * 512 + col));
       }
     }
-    if (there > 0) {
-      snprintf(line, sizeof(line), "Eggs %u/%u", have, there);
-      text(d, line, mid, y + 123, GOLF_GOLD);
+    if (!have.empty()) {
+      const int16_t count = have.size();
+      const int16_t step = min<int16_t>(18, 84 / count);
+      const int16_t size = min<int16_t>(16, step);
+      for (int16_t egg = 0; egg < count; ++egg) {
+        drawGolfPrize(d, mid - step * count / 2 + step * egg, y + 114,
+                      have[egg] ? EggShade::Gold : EggShade::Dark, size);
+      }
     }
   }
   text(d, "1/4 choose   3 play   hold 3 exit", W / 2, 194, TFT_BLACK);
@@ -3279,6 +3317,7 @@ void runFlashyGolf(TFT_eSPI& display) {
           saveGolfBest(chosen, flaps);
         }
         saveGolfEggs(chosen, eggs);
+        if (secretExit) saveGolfSecret(chosen);
         audioPlayTone(flaps <= level.silver ? 1320 : 880, 200);
       } else if (ball.drowned || ball.y > level.height * 16 + 20) {
         // in water or down a pit: the hole starts over
@@ -3349,7 +3388,7 @@ void runFlashyGolf(TFT_eSPI& display) {
       for (const GolfEgg& egg : eggs) {
         if (egg.got) continue;
         drawGolfPrize(d, (egg.key % 512) * 16 - left, (egg.key / 512) * 16 - up,
-                      egg.saved);
+                      egg.saved ? EggShade::Silver : EggShade::Gold);
       }
 
       // The golf egg, its wings down for a moment after each flap. The middle
@@ -3375,7 +3414,7 @@ void runFlashyGolf(TFT_eSPI& display) {
       if (!eggs.empty()) {
         unsigned have = 0;
         for (const GolfEgg& egg : eggs) have += egg.got || egg.saved;
-        drawGolfPrize(d, 4, 28, false);
+        drawGolfPrize(d, 4, 28, EggShade::Gold);
         snprintf(line, sizeof(line), "%u/%u", have,
                  static_cast<unsigned>(eggs.size()));
         text(d, line, 22, 36, TFT_BLACK, 1, ML_DATUM);

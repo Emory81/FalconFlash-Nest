@@ -2,16 +2,17 @@
 
 Each level is a plain text file in this folder: `level1.txt`, `level2.txt`, ...
 The game plays them in order (natural order, so `level10.txt` comes after
-`level9.txt`) and loops back to level 1 after the last one. Once level 5 has
-been finished, a level select screen comes first (buttons 1 and 4 move, 3
-plays, 2 leaves), with each level's golden eggs under it. Level 6, shown as a
-star, only opens once every golden egg in levels 1-5 has been collected (they
+`level9.txt`) and loops back to level 1 after the last one. A level select
+screen comes first (buttons 1 and 4 move, 3 plays, 2 leaves, holding 2 shows
+how to play), with each level's golden eggs and best time under it. Each level opens once the
+one before it has been beaten. Level 6, shown as a star, also needs every
+golden egg in levels 1-5 (they
 are saved when a level is finished). The best time is for levels 1-5, and a
 run started past level 1 does not count for it. A run has 5 lives.
 
 Reaching a nest shows the level's results. Button 1 redoes the level (hearts,
 lives and coins go back to how it began, and the total time runs on), 2
-restarts the game, 3 leaves it and 4 goes on. The best time is the fastest
+restarts the game, 3 goes back to level select and 4 goes on. The best time is the fastest
 total through every level, saved on the device.
 
 **To add a level:** copy an existing file, edit it, save it as the next number,

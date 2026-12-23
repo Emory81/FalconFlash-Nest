@@ -5365,6 +5365,28 @@ void saveGolds(uint8_t index) {
   preferences.end();
 }
 
+// The fastest finish of LEVELS[index] on its own, or 0 if it has none.
+uint32_t savedLevelTime(uint8_t index) {
+  char key[8];
+  snprintf(key, sizeof(key), "time%u", index);
+  Preferences preferences;
+  preferences.begin(SAVE_SPACE, false);
+  const uint32_t ms = preferences.getUInt(key, 0);
+  preferences.end();
+  return ms;
+}
+
+void saveLevelTime(uint8_t index, uint32_t ms) {
+  const uint32_t best = savedLevelTime(index);
+  if (best != 0 && best <= ms) return;
+  char key[8];
+  snprintf(key, sizeof(key), "time%u", index);
+  Preferences preferences;
+  preferences.begin(SAVE_SPACE, false);
+  preferences.putUInt(key, ms);
+  preferences.end();
+}
+
 // How many levels can be played: the secret one only once it has been earned.
 uint8_t levelsOpen() {
   if (LEVEL_COUNT <= STAR_LEVEL) return LEVEL_COUNT;
@@ -5519,24 +5541,64 @@ void showGameOver(TFT_eSPI& d) {
 }
 
 // ---- Level select -----------------------------------------------------------
-// The select screen opens up once this many levels have been finished.
-constexpr uint8_t SELECT_AFTER = 5;
-constexpr const char* SELECT_KEY = "select";
+// How many levels, counting from the first, have been beaten. Each one opens
+// the next.
+constexpr const char* BEATEN_KEY = "beaten";
 
-bool selectUnlocked() {
+uint8_t levelsBeaten() {
   Preferences preferences;
   preferences.begin(SAVE_SPACE, false);
-  const bool unlocked = preferences.getBool(SELECT_KEY, false);
+  uint8_t beaten = preferences.getUChar(BEATEN_KEY, 0);
+  // Saved by the earlier rule, once level 5 had been finished.
+  if (preferences.getBool("select", false)) beaten = max<uint8_t>(beaten, 5);
   preferences.end();
-  return unlocked;
+  return beaten;
 }
 
-void unlockSelect() {
-  if (selectUnlocked()) return;
+// Records that LEVELS[index] has been finished.
+void saveBeaten(uint8_t index) {
+  if (index < levelsBeaten()) return;
   Preferences preferences;
   preferences.begin(SAVE_SPACE, false);
-  preferences.putBool(SELECT_KEY, true);
+  preferences.putUChar(BEATEN_KEY, index + 1);
   preferences.end();
+}
+
+// Controls, over the whole screen until a button is pressed.
+void showHowToPlay(TFT_eSPI& d) {
+  constexpr uint16_t BACK = 0x0008;  // dark blue
+  constexpr const char* ROWS[][2] = {
+      {"1 / 4", "Move left / right"},
+      {"", "Press twice or keep holding to run"},
+      {"3", "Jump (hold to go higher)"},
+      {"", "Press again in the air to glide"},
+      {"2", "Crouch / stand up"},
+      {"", ""},
+      {"Stomp", "Land on enemies; jump as you land"},
+      {"", "to bounce higher"},
+      {"Carry", "Crouch onto a box, ball or bean"},
+      {"", "Hold 2 a moment to throw, longer to set down"},
+      {"Vines", "3 climbs, 2 goes down, 1 / 4 steps off"},
+      {"Exit", "Hold 3 for 3 seconds"}};
+  d.fillScreen(BACK);
+  d.setTextFont(1);
+  d.setTextSize(2);
+  d.setTextDatum(TC_DATUM);
+  d.setTextColor(TFT_YELLOW, BACK);
+  d.drawString("HOW TO PLAY", d.width() / 2, 10);
+  d.setTextSize(1);
+  d.setTextDatum(TL_DATUM);
+  int16_t y = 40;
+  for (const auto& row : ROWS) {
+    d.setTextColor(TFT_YELLOW, BACK);
+    d.drawString(row[0], 8, y);
+    d.setTextColor(TFT_WHITE, BACK);
+    d.drawString(row[1], 50, y);
+    y += 14;
+  }
+  d.setTextDatum(TC_DATUM);
+  d.drawString("Press any button to go back", d.width() / 2, d.height() - 16);
+  waitForChoice();
 }
 
 // A five-pointed star centered on (x, y).
@@ -5556,15 +5618,22 @@ void drawStar(TFT_eSPI& d, int16_t x, int16_t y, int16_t radius,
   }
 }
 
-// Shown on the way in, once unlocked. BTN1 and BTN4 move, BTN3 plays, BTN2 goes back to the
-// menu. Returns the level's place in LEVELS, or -1 to leave.
+// Shown on the way in. BTN1 and BTN4 move and BTN3 plays. BTN2 goes back to the
+// menu, or held, shows how to play. Returns the level's place in LEVELS, or -1
+// to leave.
 int chooseLevel(TFT_eSPI& d) {
   constexpr uint16_t BACK = 0x0008;  // dark blue
   constexpr int16_t PER_ROW = 5;
   constexpr int16_t SIZE = 48;
   constexpr int16_t STEP = 58;
+  constexpr uint32_t HELP_HOLD_MS = 600;
   int picked = 0;
-  const uint8_t open = levelsOpen();
+  const uint8_t beaten = levelsBeaten();
+  const bool starEarned = levelsOpen() == LEVEL_COUNT;
+  const auto playable = [&](int i) {
+    return i <= beaten && (i < STAR_LEVEL || starEarned);
+  };
+  bool redraw = true;  // everything, not just the boxes
   gCameraY = 0;
   gClipTop = 0;
   gClipBottom = d.height();
@@ -5572,28 +5641,36 @@ int chooseLevel(TFT_eSPI& d) {
   if (sfbGoldEgg != nullptr) darkenTile(sfbGoldEgg, dark);
   waitForButtonRelease();  // the press that opened the game does not count
   readButtonEvent();
-  d.fillScreen(BACK);
-  d.setTextFont(1);
-  d.setTextSize(2);
-  d.setTextDatum(TC_DATUM);
-  d.setTextColor(TFT_YELLOW, BACK);
-  d.drawString("SELECT LEVEL", d.width() / 2, 20);
-  d.setTextSize(1);
-  d.setTextColor(TFT_WHITE, BACK);
-  d.drawString("1: previous  4: next  3: play  2: menu", d.width() / 2,
-               d.height() - 16);
-  if (open < LEVEL_COUNT) {
-    d.drawString("Find every golden egg to open the star", d.width() / 2,
-                 d.height() - 30);
-  }
   while (true) {
+    if (redraw) {
+      redraw = false;
+      d.fillScreen(BACK);
+      d.setTextFont(1);
+      d.setTextSize(2);
+      d.setTextDatum(TC_DATUM);
+      d.setTextColor(TFT_YELLOW, BACK);
+      d.drawString("SELECT LEVEL", d.width() / 2, 20);
+      d.setTextSize(1);
+      d.setTextColor(TFT_WHITE, BACK);
+      d.drawString("1/4: choose  3: play  2: menu (hold: help)",
+                   d.width() / 2, d.height() - 16);
+      if (!starEarned && LEVEL_COUNT > STAR_LEVEL) {
+        d.drawString("Find every golden egg to open the star", d.width() / 2,
+                     d.height() - 30);
+      }
+    }
     for (int i = 0; i < LEVEL_COUNT; ++i) {
       const int inRow = min<int>(PER_ROW, LEVEL_COUNT - i / PER_ROW * PER_ROW);
       const int16_t x = (d.width() - inRow * STEP + STEP - SIZE) / 2 +
                         (i % PER_ROW) * STEP;
-      const int16_t y = 48 + i / PER_ROW * (SIZE + 26);
-      const uint16_t fill = i == picked ? TFT_YELLOW : 0x4208;
-      const uint16_t ink = i == picked ? TFT_BLACK : TFT_WHITE;
+      const int16_t y = 44 + i / PER_ROW * (SIZE + 32);
+      // A locked level is dim, with a dim number.
+      const uint16_t fill = i == picked      ? TFT_YELLOW
+                            : playable(i)    ? 0x4208
+                                             : 0x2104;
+      const uint16_t ink = !playable(i)  ? 0x8410
+                           : i == picked ? TFT_BLACK
+                                         : TFT_WHITE;
       d.fillRoundRect(x, y, SIZE, SIZE, 6, fill);
       d.setTextColor(ink, fill);
       d.setTextDatum(MC_DATUM);
@@ -5602,8 +5679,7 @@ int chooseLevel(TFT_eSPI& d) {
       snprintf(number, sizeof(number), "%d", i + 1);
       const bool hasBoss = LEVELS[i].bossCol >= 0;
       if (i == STAR_LEVEL) {
-        drawStar(d, x + SIZE / 2, y + SIZE / 2 + 1, 18,
-                 i < open ? ink : 0x2104);  // dim while locked
+        drawStar(d, x + SIZE / 2, y + SIZE / 2 + 1, 18, ink);
       } else {
         d.drawString(number, x + SIZE / 2, y + SIZE / 2 - (hasBoss ? 6 : 0));
       }
@@ -5620,6 +5696,14 @@ int chooseLevel(TFT_eSPI& d) {
                    y + SIZE + 3, 16, 16,
                    (saved >> egg) & 1 ? sfbGoldEgg : dark, false, EGG_SIZE, 1);
       }
+      // And its best time, under them.
+      char time[16] = "--:--";
+      const uint32_t best = savedLevelTime(i);
+      if (best > 0) formatTime(time, sizeof(time), best);
+      d.setTextSize(1);
+      d.setTextDatum(TC_DATUM);
+      d.setTextColor(TFT_WHITE, BACK);
+      d.drawString(time, x + SIZE / 2, y + SIZE + 21);
     }
     Button choice = Button::None;
     while (choice == Button::None) {
@@ -5630,9 +5714,19 @@ int chooseLevel(TFT_eSPI& d) {
       picked = (picked + LEVEL_COUNT - 1) % LEVEL_COUNT;
     } else if (choice == Button::Button4) {
       picked = (picked + 1) % LEVEL_COUNT;
-    } else if (choice != Button::Button3) {
-      return -1;
-    } else if (picked < open) {
+    } else if (choice == Button::Button2) {
+      // A short press leaves; a held one explains the controls.
+      const uint32_t since = millis();
+      while (readButton() == Button::Button2 &&
+             millis() - since < HELP_HOLD_MS) {
+        delay(10);
+      }
+      if (millis() - since < HELP_HOLD_MS) return -1;
+      audioPlayTone(880, 30);
+      showHowToPlay(d);
+      redraw = true;
+      continue;
+    } else if (playable(picked)) {
       return picked;
     } else {
       audioPlayTone(180, 120);  // still locked
@@ -5837,7 +5931,7 @@ void runSuperFlashyBirds(TFT_eSPI& display) {
   gFrameBuffer =
       fullFrame ? static_cast<uint8_t*>(frame.getPointer()) : nullptr;
 
-  const int startLevel = selectUnlocked() ? chooseLevel(display) : 0;
+  const int startLevel = chooseLevel(display);
   waitForButtonRelease();  // the press that chose it is not a jump
   // Only a run from level 1 can set a best time.
   bool fullRun = startLevel == 0;
@@ -6422,18 +6516,33 @@ void runSuperFlashyBirds(TFT_eSPI& display) {
       if (gameOver) {
         showGameOver(display);
       } else {
-        if (levelIndex + 1 >= SELECT_AFTER) unlockSelect();
+        saveBeaten(levelIndex);
         saveGolds(levelIndex);
+        saveLevelTime(levelIndex, levelMs);
         delay(600);  // a moment on the nest first
         drawLevelEnd(display, LEVELS[levelIndex], levelIndex + 1,
                      levelIndex + 1 >= levelsOpen(), levelMs, totalMs,
                      status.lives, fullRun);
         choice = waitForChoice();
-        if (choice == Button::Button3) break;  // leave the game
+      }
+      // Quitting after a level goes back to level select, and only from there
+      // out of the game.
+      int picked = -1;
+      if (choice == Button::Button3) {
+        picked = chooseLevel(display);
+        if (picked < 0) break;
+        waitForButtonRelease();  // the press that chose it is not a jump
       }
       lastTick = millis();
       levelMs = 0;
-      if (gameOver || choice == Button::Button2) {  // restart the game
+      if (picked >= 0) {  // a fresh start at the level chosen
+        levelIndex = picked;
+        fullRun = picked == 0;
+        totalMs = 0;
+        status.hp = PLAYER_MAX_HP;
+        status.lives = START_LIVES;
+        coinCount = 0;
+      } else if (gameOver || choice == Button::Button2) {  // restart the game
         levelIndex = 0;
         fullRun = true;
         totalMs = 0;

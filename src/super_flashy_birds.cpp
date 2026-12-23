@@ -16,7 +16,8 @@
 //   BTN1 left, BTN4 right, BTN3 jump, BTN2 duck (fast-fall in the air).
 //   Double-press BTN1/BTN4 and keep holding it to run, or just keep holding
 //   it for a second.
-//   Hold BTN3 for 3 seconds to exit back to the menu.
+//   Hold BTN3 for 3 seconds to quit to level select.
+//   Hold BTN2 for 3 seconds to pause and see how to play.
 //   Carrying a box or ball: hold BTN2 briefly and let go to throw it, or for a
 //   long time and let go to set it down.
 // Because buttons cannot be held together, horizontal speed carries through a
@@ -613,8 +614,6 @@ void slowKnock(float& vx) {
 // the level, so they all come back.
 bool goldTaken[LEVEL_MAX_GOLDS];
 uint8_t goldCount = 0;  // collected on this attempt
-// The main map's count while a sublevel is being played.
-uint8_t goldsFromMain = 0;
 // Infinity eggs work the same, but how many there are is never shown.
 bool infinityTaken[LEVEL_MAX_INFINITIES];
 uint8_t infinityCount = 0;
@@ -631,10 +630,40 @@ bool greenTaken[LEVEL_MAX_GREENS];
 constexpr uint8_t AREA_MAX = 11;  // the main map and sublevels 0-9
 uint8_t goldGot[AREA_MAX];        // bit i: that area's golden egg i
 uint8_t infinityGot[AREA_MAX];    // how many infinity eggs
+// What else is not to come back when an area is loaded again: bit i is the
+// area's placed infinity or green egg i, and in slotGot its box of egg slot i,
+// once emptied of an infinity or green egg.
+uint32_t infinityPlacedGot[AREA_MAX];
+uint32_t greenGot[AREA_MAX];
+uint8_t slotGot[AREA_MAX][(LEVEL_MAX_SPECIALS + 7) / 8];
+
+// The area being played: 0 for a level's main map, then its sublevels.
+int areaNow() {
+  for (uint8_t i = 0; i < LEVEL_COUNT; ++i) {
+    const Level& main = LEVELS[i];
+    if (level == &main) return 0;
+    if (level >= main.subs && level < main.subs + main.subCount) {
+      return min<int>(AREA_MAX - 1, 1 + (level - main.subs));
+    }
+  }
+  return 0;
+}
+
+// The egg in slot `slot` has been taken: a box it came out of stays empty.
+void recordBoxEgg(uint16_t slot, EggKind kind) {
+  if (slot >= LEVEL_MAX_SPECIALS ||
+      (kind != EggKind::Infinity && kind != EggKind::Green)) {
+    return;
+  }
+  slotGot[areaNow()][slot / 8] |= 1 << (slot % 8);
+}
 
 void clearEggRecord() {
   memset(goldGot, 0, sizeof(goldGot));
   memset(infinityGot, 0, sizeof(infinityGot));
+  memset(infinityPlacedGot, 0, sizeof(infinityPlacedGot));
+  memset(greenGot, 0, sizeof(greenGot));
+  memset(slotGot, 0, sizeof(slotGot));
 }
 
 // ---- Magic beans and vines --------------------------------------------------
@@ -1684,7 +1713,8 @@ void drawVines(TFT_eSPI& d, int16_t cameraX) {
 // The golden eggs collected so far, sitting in a nest drawn at (x, y). The
 // front of the nest is drawn again over them so they sit inside it.
 void drawNestEggs(TFT_eSPI& d, int16_t x, int16_t y) {
-  const int16_t count = goldCount + (inSkyLevel() ? goldsFromMain : 0);
+  int16_t count = 0;  // over the whole level
+  for (const uint8_t got : goldGot) count += __builtin_popcount(got);
   if (count == 0 || sfbNest == nullptr) return;
   constexpr int16_t FRONT = 12;  // first nest row in front of the eggs
   const int16_t step = count > 1 ? min<int16_t>(11, 22 / (count - 1)) : 0;
@@ -1855,6 +1885,7 @@ void drawHeart(TFT_eSPI& d, int16_t x, int16_t y, uint16_t color) {
 
 struct Hud {
   uint32_t exitHeldMs;
+  uint32_t pauseHeldMs;
   uint32_t speedLeftMs;
   int hp;
   int lives;
@@ -2290,7 +2321,7 @@ void drawFrame(TFT_eSPI& d, const Player& p, const Gorilla* gorillas,
                sfbInfinityEgg, false, EGG_SIZE, 1);
   }
   // Coins collected.
-  if (coinCount > 0) {
+  {
     char coinText[8];
     snprintf(coinText, sizeof(coinText), "%u", coinCount);
     d.setTextFont(1);
@@ -2302,15 +2333,17 @@ void drawFrame(TFT_eSPI& d, const Player& p, const Gorilla* gorillas,
     drawScaled(d, right - 17 - d.textWidth(coinText), 2 + gCameraY, 16, 16,
                sfbCoin, false, 16, 1);
   }
-  // Lives left (top left).
+  // Lives left (top left): the bird's head, x, and how many.
   {
-    char livesText[16];
-    snprintf(livesText, sizeof(livesText), "Lives %d", hud.lives);
+    char livesText[12];
+    snprintf(livesText, sizeof(livesText), "x %d", hud.lives);
+    // drawScaled takes world y, so add the camera offset back.
+    drawScaled(d, 4, 2 + gCameraY, 16, 12, sfbBird, false, 12, 1);
     d.setTextFont(1);
     d.setTextSize(1);
     d.setTextDatum(TL_DATUM);
     d.setTextColor(TFT_WHITE);
-    d.drawString(livesText, 4, 4);
+    d.drawString(livesText, 23, 5);
   }
   const int16_t barY = 16;
   if (hud.speedLeftMs > 0) {
@@ -2339,18 +2372,34 @@ void drawFrame(TFT_eSPI& d, const Player& p, const Gorilla* gorillas,
     d.drawString(text, d.width() / 2, 4);
   }
 
-  const uint32_t exitHeldMs = hud.exitHeldMs;
-  if (exitHeldMs >= EXIT_SHOW_MS) {
+  // What holding the buttons does, along the bottom.
+  {
+    constexpr const char* HINT = "Hold 2: pause/help   Hold 3: quit";
+    d.setTextFont(1);
+    d.setTextSize(1);
+    d.setTextDatum(TC_DATUM);
+    d.setTextColor(TFT_WHITE, TFT_BLACK);
+    const int16_t w = d.textWidth(HINT) + 6;
+    d.fillRect(d.width() / 2 - w / 2, d.height() - 11, w, 11, TFT_BLACK);
+    d.drawString(HINT, d.width() / 2, d.height() - 9);
+  }
+
+  // How far along a hold is.
+  const bool quitting = hud.exitHeldMs >= EXIT_SHOW_MS;
+  if (quitting || hud.pauseHeldMs >= EXIT_SHOW_MS) {
+    const uint32_t heldMs = quitting ? hud.exitHeldMs : hud.pauseHeldMs;
     const int16_t w = d.width() - 40;
-    d.fillRoundRect(20, 8, w, 22, 4, TFT_BLACK);
-    d.drawRoundRect(20, 8, w, 22, 4, TFT_WHITE);
-    d.fillRect(24, 22, (w - 8) * min<uint32_t>(exitHeldMs, EXIT_HOLD_MS) /
+    d.fillRoundRect(20, 28, w, 22, 4, TFT_BLACK);
+    d.drawRoundRect(20, 28, w, 22, 4, TFT_WHITE);
+    d.fillRect(24, 42, (w - 8) * min<uint32_t>(heldMs, EXIT_HOLD_MS) /
                            EXIT_HOLD_MS, 4, TFT_YELLOW);
     d.setTextFont(1);
     d.setTextSize(1);
     d.setTextColor(TFT_WHITE, TFT_BLACK);
     d.setTextDatum(TC_DATUM);
-    d.drawString("Keep holding BTN3 to exit", d.width() / 2, 12);
+    d.drawString(quitting ? "Keep holding BTN3 to quit"
+                          : "Keep holding BTN2 to pause",
+                 d.width() / 2, 32);
   }
 }
 
@@ -2922,6 +2971,29 @@ void initObjects(int16_t screenH) {
     foxes[i] = {true, foxCol * TILE + (TILE - FOX_W) / 2.0f,
                 static_cast<float>(spawnY(level->foxes[i][1], screenH)), 0, 0,
                 FoxState::Idle, 0, false};
+  }
+  // Eggs already collected on this attempt do not come back.
+  const int area = areaNow();
+  for (uint8_t i = 0; i < level->goldCount; ++i) {
+    goldTaken[i] = (goldGot[area] >> i) & 1;
+    goldCount += goldTaken[i];
+  }
+  for (uint8_t i = 0; i < level->infinityCount; ++i) {
+    infinityTaken[i] = (infinityPlacedGot[area] >> i) & 1;
+  }
+  infinityCount = infinityGot[area];
+  for (uint8_t i = 0; i < level->greenCount; ++i) {
+    greenTaken[i] = (greenGot[area] >> i) & 1;
+  }
+  for (uint16_t i = 0; i < level->boxCount; ++i) {
+    Box& b = boxes[i];
+    if (b.kind != BoxKind::Mystery) continue;
+    const bool emptied =
+        b.slot < LEVEL_MAX_SPECIALS &&
+        (slotGot[area][b.slot / 8] >> (b.slot % 8)) & 1;
+    const uint8_t gold = contentOf(b) == BoxContent::Gold ? hiddenGoldIn(b)
+                                                          : 0xFF;
+    if (emptied || (gold < level->goldCount && goldTaken[gold])) b.used = true;
   }
   boss = {};
   if (level->bossCol >= 0) {
@@ -3849,6 +3921,7 @@ bool updateObjects(Player& p, Status& st, uint32_t now, int16_t screenH,
                    pBottom > e.y - EGG_SIZE && pTop < e.y) {
           // Grabbed.
           e.state = EggState::None;
+          recordBoxEgg(i, e.kind);
           takeEgg(e.kind, st, now, e.timer);
         }
         break;
@@ -5200,7 +5273,6 @@ void saveArea(const Gorilla* gorillas) {
   memcpy(mainArea->gorillas, gorillas, sizeof(mainArea->gorillas));
   memcpy(mainArea->goldTaken, goldTaken, sizeof(goldTaken));
   mainArea->goldCount = goldCount;
-  goldsFromMain = goldCount;
   memcpy(mainArea->infinityTaken, infinityTaken, sizeof(infinityTaken));
   mainArea->infinityCount = infinityCount;
   memcpy(mainArea->coinTaken, coinTaken, sizeof(coinTaken));
@@ -5305,6 +5377,12 @@ void recordEggs(const Level& main) {
     if (goldTaken[i]) goldGot[area] |= 1 << i;
   }
   infinityGot[area] = max(infinityGot[area], infinityCount);
+  for (uint8_t i = 0; i < level->infinityCount; ++i) {
+    if (infinityTaken[i]) infinityPlacedGot[area] |= 1u << i;
+  }
+  for (uint8_t i = 0; i < level->greenCount; ++i) {
+    if (greenTaken[i]) greenGot[area] |= 1u << i;
+  }
 }
 
 // ---- End of level screen ----------------------------------------------------
@@ -5579,7 +5657,8 @@ void showHowToPlay(TFT_eSPI& d) {
       {"Carry", "Crouch onto a box, ball or bean"},
       {"", "Hold 2 a moment to throw, longer to set down"},
       {"Vines", "3 climbs, 2 goes down, 1 / 4 steps off"},
-      {"Exit", "Hold 3 for 3 seconds"}};
+      {"Pause", "Hold 2 for 3 seconds"},
+      {"Quit", "Hold 3 for 3 seconds"}};
   d.fillScreen(BACK);
   d.setTextFont(1);
   d.setTextSize(2);
@@ -5649,9 +5728,22 @@ int chooseLevel(TFT_eSPI& d) {
       d.setTextSize(2);
       d.setTextDatum(TC_DATUM);
       d.setTextColor(TFT_YELLOW, BACK);
-      d.drawString("SELECT LEVEL", d.width() / 2, 20);
+      d.drawString("SELECT LEVEL", d.width() / 2, 8);
       d.setTextSize(1);
       d.setTextColor(TFT_WHITE, BACK);
+      // The best times of levels 1-5 added up, once each has one.
+      uint32_t sum = 0;
+      bool complete = true;
+      for (uint8_t i = 0; i < STAR_LEVEL && i < LEVEL_COUNT; ++i) {
+        const uint32_t ms = savedLevelTime(i);
+        complete = complete && ms > 0;
+        sum += ms;
+      }
+      char total[16] = "--:--";
+      if (complete) formatTime(total, sizeof(total), sum);
+      char line[48];
+      snprintf(line, sizeof(line), "Total best, levels 1-5: %s", total);
+      d.drawString(line, d.width() / 2, 29);
       d.drawString("1/4: choose  3: play  2: menu (hold: help)",
                    d.width() / 2, d.height() - 16);
       if (!starEarned && LEVEL_COUNT > STAR_LEVEL) {
@@ -5945,6 +6037,7 @@ void runSuperFlashyBirds(TFT_eSPI& display) {
   respawn(p, worldH);
   Gorilla gorillas[MAX_GORILLAS];
   initGorillas(gorillas, worldH);
+  clearEggRecord();
   initObjects(worldH);
   gKeysHeld = 0;
   coinCount = 0;  // from here on they carry over, through levels and deaths
@@ -5963,6 +6056,8 @@ void runSuperFlashyBirds(TFT_eSPI& display) {
   Button steadyDirection = Button::None;  // held without a break
   uint32_t steadySince = 0;
   uint32_t exitHeldSince = 0;
+  uint32_t pauseHeldSince = 0;
+  bool crouchBeforeHold = false;  // to undo the toggle of a press that pauses
   uint32_t lastDirectionHeld = 0;
   uint32_t jumpBufferUntil = 0;
   uint32_t stompBoostUntil = 0;  // a jump press until then boosts off a stomp
@@ -6102,7 +6197,38 @@ void runSuperFlashyBirds(TFT_eSPI& display) {
       lastDirectionPress = now;
     }
 
-    // Exit: hold BTN3 for EXIT_HOLD_MS.
+    // Pause: hold BTN2 as long as it takes to quit. Not on a vine, where
+    // holding it climbs down.
+    uint32_t pauseHeld = 0;
+    if (held == Button::Button2 && climbing < 0) {
+      if (pauseHeldSince == 0) pauseHeldSince = now;
+      pauseHeld = now - pauseHeldSince;
+    } else {
+      pauseHeldSince = 0;
+    }
+    if (pauseHeld >= EXIT_HOLD_MS) {
+      crouchWanted = crouchBeforeHold;
+      crouchHoldStart = 0;  // what is carried stays carried
+      showHowToPlay(display);
+      // Nothing that runs out did so while the game was paused.
+      const uint32_t after = millis();
+      const uint32_t paused = after - now;
+      for (uint32_t* until :
+           {&status.invulnUntil, &status.speedBoostUntil,
+            &status.timeStopUntil, &boss.invulnUntil}) {
+        if (*until > now) *until += paused;
+      }
+      pauseHeldSince = 0;
+      pendingDirection = Button::None;
+      pendingJump = false;
+      pendingCrouch = false;
+      lastDirectionHeld = 0;
+      lastTick = lastFrame = after;
+      continue;
+    }
+
+    // Quit: hold BTN3 for EXIT_HOLD_MS.
+    bool quitHeld = false;
     uint32_t exitHeld = 0;
     if (held != Button::Button3) exitNeedsRelease = false;
     if (climbing >= 0 && held == Button::Button3) exitNeedsRelease = true;
@@ -6110,7 +6236,7 @@ void runSuperFlashyBirds(TFT_eSPI& display) {
       if (exitHeldSince == 0) exitHeldSince = now;
       exitHeld = now - exitHeldSince;
       if (exitHeld >= EXIT_HOLD_MS) {
-        break;
+        quitHeld = true;
       }
     } else {
       exitHeldSince = 0;
@@ -6182,6 +6308,7 @@ void runSuperFlashyBirds(TFT_eSPI& display) {
     // to be let go: held for a second, it sets the bean down instead.
     if (pendingCrouch) {
       pendingCrouch = false;
+      crouchBeforeHold = crouchWanted;
       if (climbing >= 0) {
         // Held, it climbs down.
       } else if (carriedBean() >= 0 || carriedItem() >= 0) {
@@ -6424,8 +6551,8 @@ void runSuperFlashyBirds(TFT_eSPI& display) {
         worldH = level->rows * TILE;
         respawn(p, worldH);
         initGorillas(gorillas, worldH);
-        initObjects(worldH);
         clearEggRecord();
+        initObjects(worldH);
         gKeysHeld = 0;
         snapCamera = true;
         crouchWanted = false;
@@ -6444,17 +6571,11 @@ void runSuperFlashyBirds(TFT_eSPI& display) {
     // Ease the sink so the bird glides on and off boxes instead of popping.
     const float sinkTarget = targetSink(p, worldH);
     visualSink += constrain(sinkTarget - visualSink, -3.0f, 3.0f);
-    // Which of the level's golden eggs are collected, even from a sublevel.
-    const Level& mainMap = LEVELS[levelIndex];
-    const bool* mainGolds =
-        inSublevel && mainArea != nullptr ? mainArea->goldTaken : goldTaken;
-    const uint8_t goldSlots = min<uint8_t>(mainMap.goldCount, 8);
-    uint8_t goldMask = 0;
-    for (uint8_t i = 0; i < goldSlots; ++i) {
-      if (mainGolds[i]) goldMask |= 1 << i;
-    }
+    // Which of the level's golden eggs are collected, over all its areas.
+    uint8_t goldSlots = 0;
+    const uint8_t goldMask = goldsGot(LEVELS[levelIndex], goldSlots);
     const Hud hud = {
-        exitHeld,
+        exitHeld, pauseHeld,
         now < status.speedBoostUntil ? status.speedBoostUntil - now : 0,
         status.hp, status.lives,
         now < status.invulnUntil && (now / 100) % 2 == 0, gliding,
@@ -6510,11 +6631,15 @@ void runSuperFlashyBirds(TFT_eSPI& display) {
       drawScene(display);
     }
 
-    if (levelDone || gameOver) {
-      audioPlayTone(gameOver ? 160 : 1320, gameOver ? 300 : 80);
+    if (levelDone || gameOver || quitHeld) {
+      if (levelDone || gameOver) {
+        audioPlayTone(gameOver ? 160 : 1320, gameOver ? 300 : 80);
+      }
       Button choice = Button::None;
       if (gameOver) {
         showGameOver(display);
+      } else if (!levelDone) {
+        choice = Button::Button3;  // quit part way through
       } else {
         saveBeaten(levelIndex);
         saveGolds(levelIndex);

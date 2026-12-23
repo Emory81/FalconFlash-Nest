@@ -4,7 +4,11 @@ Each level is a plain text file in this folder: `level1.txt`, `level2.txt`, ...
 The game plays them in order (natural order, so `level10.txt` comes after
 `level9.txt`) and loops back to level 1 after the last one. A level select
 screen comes first (buttons 1 and 4 move, 3 plays, 2 leaves, holding 2 shows
-how to play), with each level's golden eggs and best time under it. Each level opens once the
+how to play), with each level's golden eggs and best time under it, and the
+total of the best times of levels 1-5 above. In a level, holding 3 quits to
+this screen and holding 2 pauses and shows how to play. Collected golden,
+infinity and green eggs stay gone when an area is loaded again, until the bird
+dies. Each level opens once the
 one before it has been beaten. Level 6, shown as a star, also needs every
 golden egg in levels 1-5 (they
 are saved when a level is finished). The best time is for levels 1-5, and a
@@ -150,8 +154,8 @@ XXXXXXXXXXXX..XX
 - **Golden eggs in the nest:** each golden egg you have collected on the
   level shows up sitting in the goal nest. Infinity eggs don't.
 - **Coins and green eggs:** touch one to take it. Coins are counted on screen
-  with no total. A green egg gives an extra life. Like golden eggs, both come
-  back when the area is loaded again.
+  with no total. A green egg gives an extra life. Coins come back when the area
+  is loaded again; golden, infinity and green eggs already collected do not.
 - **Height:** up to 32 rows. The screen shows 15 rows, so taller maps scroll up
   and down to follow the bird; shorter ones sit at the bottom.
 

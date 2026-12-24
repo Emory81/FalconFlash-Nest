@@ -310,6 +310,15 @@ def portal_backing(at, x, y, kinds="WHX=YDCI"):
     return best
 
 
+def ramp_backing(at, x, y):
+    """The block behind a ramp, or None: a waterfall on top of it (or of a stack
+    of ramps) runs on behind it, else as for the start or a gorilla."""
+    up = y - 1
+    while at(x, up) in golf.RAMPS:
+        up -= 1
+    return "w" if at(x, up) == "w" else portal_backing(at, x, y, "WHw")
+
+
 def make_look(grid):
     """look(x, y): what a cell is to the tiles around it. X grass, Y sand,
     C cloud, H dirt, W white background, B brick, = wood, None for open sky.
@@ -430,7 +439,9 @@ def tile_keys(grid):
         elif kind == "~":
             return ("water", look(x, y - 1) != "~")
         elif kind == "w":
-            return ("waterfall", look(x, y - 1) != "w")
+            above = look(x, y - 1)
+            behind = above in golf.RAMPS and ramp_backing(at, x, y - 1) == "w"
+            return ("waterfall", above != "w" and not behind)
         else:
             vertical = runs_vertical(x, y)
 
@@ -447,7 +458,7 @@ def tile_keys(grid):
                 continue
             key = key_of(kind, x, y)
             if kind in golf.RAMPS:  # the block behind it, if surrounded by one
-                back = portal_backing(at, x, y, "WHw")
+                back = ramp_backing(at, x, y)
                 key += (key_of(back, x, y) if back else None,)
             keys[x, y] = key
     return keys

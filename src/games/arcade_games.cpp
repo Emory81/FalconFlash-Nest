@@ -1584,7 +1584,7 @@ void drawGolfTile(TFT_eSPI& d, const GolfGrid& g, int16_t col, int16_t row,
       d.fillRect(x + px, y + shift, 1, 6, streak);
       if (shift > 10) d.fillRect(x + px, y, 1, shift - 10, streak);
     }
-    if (golfLook(g, col, row - 1) != 'w') d.fillRect(x, y, 16, 2, d.color565(235, 245, 255));
+    if (golfLook(g, col, row - 1) != 'w' && g.backing(col, row - 1) != 'w') d.fillRect(x, y, 16, 2, d.color565(235, 245, 255));
   } else if (look == '~') {
     // Water: its top tile has a rippling light edge.
     d.fillRect(x, y, 16, 16, d.color565(40, 110, 220));
@@ -3157,6 +3157,12 @@ void runFlashyGolf(TFT_eSPI& display) {
             best = want;
             most = count;
           }
+        }
+        // A waterfall on top of a ramp (or of a stack of them) runs on behind it.
+        if (isRamp) {
+          int up = row - 1;
+          while (up >= 0 && golfSlope(level.rows[up][col], ramp)) --up;
+          if (up >= 0 && level.rows[up][col] == 'w') best = 'w';
         }
         if (best != 0 && isRamp) {
           grid.back[row * level.columns + col] = best;

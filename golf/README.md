@@ -67,6 +67,8 @@ count back at zero (and the bricks back).
   Where a ramp's fill reaches the whole side that touches a grass block (the
   high end, and the bottom), the two join up: no black line between them, and
   the grass texture runs on.
+  A waterfall on top of a ramp (or of a stack of them) carries on behind it,
+  and drags the egg there too.
   Gorillas and frogs do not stand on them.
 - **Direction blocks:** one-way blocks that stop the egg on one face only: `R`
   on its right side (so the egg cannot go left through it), `L` on its left, `U`

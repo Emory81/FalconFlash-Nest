@@ -108,7 +108,7 @@ def warnings(rows):
             if symbol not in ENEMIES:
                 continue
             below = [r[x] for r in rows[y:]]
-            if not any(ch in SOLID for ch in below):
+            if not any(ch in SOLID + "V" for ch in below):
                 name = {"G": "gorilla", "g": "red gorilla", "f": "frog"}[symbol]
                 found.append(f"the {name} at column {x + 1}, row {y + 1} has "
                              "no ground below it and will fall out of the map")

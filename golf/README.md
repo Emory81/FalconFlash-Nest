@@ -74,7 +74,8 @@ count back at zero (and the bricks back).
   on its right side (so the egg cannot go left through it), `L` on its left, `U`
   on top (the egg can land on it but rise through it) and `V` underneath. Every
   other way the egg passes through. One that touches grass, or another grassy
-  block, is drawn grassy. Gorillas and frogs walk through them.
+  block, is drawn grassy. Gorillas and frogs walk through them, but stand on a `V`
+  rather than falling through it.
 - **Gorilla stacks:** gorillas drawn one right above another (`G` over `G`, or
   over `g`) stand on each other's heads: the bottom one hops or walks and the
   rest ride it.

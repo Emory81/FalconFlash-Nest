@@ -848,8 +848,10 @@ struct GolfFoe {
 float golfFoeHalfWidth(uint8_t kind) { return kind == GOLF_FROG ? 10.0f : 8.0f; }
 float golfFoeHeight(uint8_t kind) { return kind == GOLF_FROG ? 18.0f : 20.0f; }
 
+bool golfArrowFace(char t, float& fx, float& fy);
+
 // The top of the first tile at or below y that holds up a gorilla or frog,
-// under the span left..right: a solid one, or a down direction block (V).
+// under the span left..right: a solid one, or a direction block of any kind.
 float golfFloorBelow(const GolfGrid& grid, float left, float right, float y) {
   const int16_t first = static_cast<int16_t>(floorf(left / GOLF_TILE));
   const int16_t last = static_cast<int16_t>(floorf(right / GOLF_TILE));
@@ -857,7 +859,8 @@ float golfFloorBelow(const GolfGrid& grid, float left, float right, float y) {
        r < grid.rows; ++r) {
     for (int16_t c = first; c <= last; ++c) {
       const char tile = grid.at(c, r);
-      if (golfSolid(tile) || tile == 'V' || tile == 'v') {
+      float fx, fy;
+      if (golfSolid(tile) || golfArrowFace(tile, fx, fy)) {
         return r * static_cast<float>(GOLF_TILE);
       }
     }

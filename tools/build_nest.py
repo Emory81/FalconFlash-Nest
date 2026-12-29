@@ -7,6 +7,11 @@ obstacles are scattered from a fixed seed, always leaving the doorways and the
 lanes between them clear. Before writing, the whole quest is walked through to
 check that it can be finished.
 
+Secrets (walled or moated corners, and hidden rooms) are added after everything
+else and hold only extras: the quest never needs a bomb, the box or the wand.
+Each roost has a compass in its first fight room. Waving the wand at the right
+bush opens a tunnel, to another screen or to a small cave (area CAVE).
+
 Run after changing anything here:  python tools/build_nest.py
 """
 
@@ -31,14 +36,17 @@ DOOR = {
 # Foes and pickups, in the order of the enums in nest_quest.cpp.
 RAT, FROG, FOX, GORILLA, THROWER, RACCOON = range(1, 7)
 BOSS = 10  # BOSS + roost number (1..9)
-NOTHING, KEY, FEATHER, COINS, TOOL, EGG, SHOP_FEATHER, SHOP_WORMS = range(8)
+(NOTHING, KEY, FEATHER, COINS, TOOL, EGG, POUCH, HOARD, COMPASS, TROVE,
+ SATCHEL) = range(11)
+CAVE = 10  # the area all the caves are in
+WAND_ROOST = 6  # MagiCcoon's: taking its egg brings the wand
 
 SIGNS = [
     "",
-    "Elder: The Cosmic Owl took the\neight golden eggs. Start in the\n"
-    "Hollow Log, to the southwest.",
+    "Elder: The owl took our eight\ngolden eggs! Try the Hollow Log,\n"
+    "southwest. Bump me for a compass.",
     "Sign: Double-tap a direction\nto use the tool you carry.",
-    "Frog trader: Fine goods for\ncoins. Walk into one to buy.",
+    "Frog trader: Bombs, a box\nand more. Bump me to shop.",
     "Sign: A thrown ball can flip a\nfar switch.",
     "Sign: A magic bean grows a\nbridge over shallow water.",
     "Sign: Cracked stone gives way\nto a diving beak.",
@@ -81,10 +89,25 @@ ENTRANCES = {(1, 3): 1, (5, 3): 2, (0, 4): 3, (0, 1): 4, (2, 1): 5,
              (5, 1): 6, (5, 4): 7, (5, 0): 8, (0, 0): 9}
 OW_SIGNS = {(2, 2): 1, (1, 2): 2, (3, 2): 4, (2, 3): 5, (4, 3): 10,
             (0, 3): 6, (3, 4): 7, (3, 1): 8, (3, 0): 9}
-OW_PICKUPS = {(3, 3): SHOP_WORMS, (1, 0): SHOP_FEATHER, (5, 2): FEATHER,
+OW_PICKUPS = {(5, 2): FEATHER,
               (0, 3): FEATHER, (1, 4): COINS, (4, 1): FEATHER, (4, 0): COINS,
               (0, 2): COINS, (3, 4): COINS}
 SHOP_SIGN = [(3, 3), (1, 0)]
+
+# The bottom right corner of these screens is shut off. ~ a moat one tile wide
+# (the box), b a cracked wall, s a secret wall (both bombs).
+VAULTS = [
+    ((2, 2), "~", HOARD), ((4, 3), "~", HOARD), ((1, 1), "~", POUCH),
+    ((4, 2), "b", POUCH), ((1, 3), "b", HOARD),
+    ((3, 2), "s", HOARD), ((2, 4), "s", HOARD), ((5, 1), "s", POUCH),
+]
+# Rooms behind a wall that a bomb opens: roost, room, hidden room, wall.
+SECRET_ROOMS = [
+    (1, (0, 1), (0, 0), "b"),
+    (3, (1, 1), (1, 0), "s"),
+    (5, (1, 1), (0, 1), "s"),
+    (7, (3, 0), (4, 0), "s"),
+]
 
 # Biome per screen row: 0 meadow, 1 woods, 2 marsh, 3 crags, 4 sky.
 BIOME = [
@@ -355,7 +378,7 @@ def overworld(rng):
         if r.pickup:
             r.spot = (10, 7)
             r.tiles[7][10] = "."
-        safe = place == START or r.pickup in (SHOP_FEATHER, SHOP_WORMS)
+        safe = place == START or place in SHOP_SIGN
         if not safe:
             tier = min(depth[place] // 2, len(FOES_BY_DEPTH) - 1)
             place_foes(r, rng, FOES_BY_DEPTH[tier], 2 + min(depth[place] // 3, 2))
@@ -388,6 +411,8 @@ def roost(number, spec, rng):
         r.spot = (7, 4)
         r.pickup = {"k": KEY, "t": TOOL, "c": COINS, "h": FEATHER,
                     "B": EGG}.get(r.kind, NOTHING)
+        if place == next(p for p, kind in layout.items() if kind == "f"):
+            r.pickup = COMPASS
         # The ninth roost has no tool or egg of its own.
         if number == 9 and r.kind == "B":
             r.pickup = EGG
@@ -403,19 +428,127 @@ def roost(number, spec, rng):
     return [rooms[p] for p in sorted(rooms, key=lambda p: (p[1], p[0]))]
 
 
-def check(rooms):
-    """Play the quest through by flood fill, gathering tools and keys."""
+# Screens with bushes in the bottom left corner: the three places one can be.
+BUSHES = [(2, 8), (4, 7), (4, 9)]
+# Tunnels between screens: (screen, which bush) at each end.
+WARPS = [(((2, 2), 1), ((4, 1), 0)), (((1, 4), 2), ((4, 3), 1))]
+# Tunnels to caves: screen, which bush, rooms (1 or 2), what is in the last.
+CAVES = [((1, 2), 2, 1, TROVE), ((5, 2), 0, 2, FEATHER),
+         ((2, 1), 1, 2, SATCHEL)]
+# Screens whose bushes are only bushes.
+PLAIN_BUSHES = [(3, 4), (1, 1), (3, 3), (0, 3)]
+
+
+def move_foes(room, used, rng):
+    """Move any foe that starts on one of the `used` tiles."""
+    kept = [f for f in room.foes if (f[1], f[2]) not in used]
+    moved = [f[0] for f in room.foes if (f[1], f[2]) in used]
+    for kind in moved:
+        room.foes = []
+        place_foes(room, rng, [kind], W * H)
+        taken = used | {(k[1], k[2]) for k in kept}
+        kept.append(next(f for f in room.foes if (f[1], f[2]) not in taken))
+    room.foes = kept
+
+
+def add_bushes(room, rng):
+    corner = {(x, y) for x in range(1, 6) for y in range(6, H - 1)}
+    for (x, y) in corner:
+        room.tiles[y][x] = "u" if (x, y) in BUSHES else "."
+    move_foes(room, corner, rng)
+
+
+def add_tunnels(rooms, rng):
+    """Returns (bit, room, x, y, to room, x, y) for every end of a tunnel."""
+    index = {(r.area, r.place): i for i, r in enumerate(rooms)}
+    ends = [p for warp in WARPS for p, _ in warp] + [c[0] for c in CAVES]
+    for place in ends + PLAIN_BUSHES:
+        add_bushes(rooms[index[(0, place)]], rng)
+    tunnels = []
+    for bit, ((a, i), (b, j)) in enumerate(WARPS):
+        ra, rb = index[(0, a)], index[(0, b)]
+        tunnels.append((bit, ra) + BUSHES[i] + (rb,) + BUSHES[j])
+        tunnels.append((bit, rb) + BUSHES[j] + (ra,) + BUSHES[i])
+    for n, (place, i, count, treasure) in enumerate(CAVES):
+        first = Room(CAVE, (2 * n, 1))
+        first.open.add(S)  # back up the tunnel
+        cave = [first]
+        if count == 2:
+            last = Room(CAVE, (2 * n, 0))
+            first.open.add(N)
+            first.sides[N] = "D"
+            last.open.add(S)
+            cave.append(last)
+        for r in cave:
+            r.kind = "x"
+            r.tiles = build_tiles(r, rng)
+        if count == 2:
+            place_foes(first, rng, FOES_BY_DEPTH[4], 3)
+        cave[-1].pickup = treasure
+        tunnels.append((len(WARPS) + n, index[(0, place)]) + BUSHES[i]
+                       + (len(rooms), 0, 0))
+        rooms += cave
+    return tunnels
+
+
+def add_vault(room, wall, treasure, rng):
+    assert room.pickup == NOTHING, ("vault over a pickup", room.place)
+    g = room.tiles
+    ring = [(12, 7), (13, 7), (14, 7), (12, 8), (12, 9)]
+    inside = [(x, y) for x in (13, 14) for y in (8, 9)]
+    way = [(10, 7), (11, 7), (11, 8), (11, 9), (12, 6), (13, 6), (14, 6)]
+    for (x, y) in inside + way:
+        g[y][x] = "."
+    for (x, y) in ring:
+        g[y][x] = "~" if wall == "~" else "#"
+    if wall != "~":
+        g[8][12] = wall
+    room.pickup = treasure
+    room.spot = (14, 9)
+    # Move any foe that started where the corner now is.
+    move_foes(room, set(ring + inside + way), rng)
+
+
+def add_secret_room(rooms, number, at, to, wall, rng):
+    parent = next(r for r in rooms if r.area == number and r.place == at)
+    assert all(r.area != number or r.place != to for r in rooms)
+    side = side_of(at, to)
+    assert side not in parent.open
+    parent.open.add(side)
+    parent.sides[side] = wall
+    dx, dy = STEP[side]
+    for (x, y) in DOOR[side]:
+        parent.tiles[y][x] = wall
+        x, y = x - dx, y - dy
+        while not (6 <= x <= 9 and 3 <= y <= 7):
+            if parent.tiles[y][x] in "#~":
+                parent.tiles[y][x] = "."
+            x, y = x - dx, y - dy
+    r = Room(number, to)
+    r.kind = "x"
+    r.biome = parent.biome
+    r.open.add((side + 2) % 4)
+    r.tiles = build_tiles(r, rng)
+    r.pickup = HOARD
+    rooms.append(r)  # at the end, so saved room numbers stay as they were
+
+
+def check(rooms, tunnels, extras):
+    """Play the quest through by flood fill, gathering tools and keys. With
+    extras, the falcon also has bombs, the box and the wand."""
     # Whoever walks in must not land in something solid.
     for r in rooms:
         for side in r.open:
             dx, dy = STEP[side]
             for (x, y) in DOOR[side]:
                 t = r.tiles[y - dy][x - dx]
-                assert t not in "#~+x", (r.area, r.place, side, t)
+                assert t not in "#~+xbsu", (r.area, r.place, side, t)
     index = {(r.area, r.place): i for i, r in enumerate(rooms)}
     home = index[(0, START)]
     tools = set()  # tool numbers
     eggs = 0
+    wand = False
+    ends = {(t[1], t[2], t[3]): t for t in tunnels}
     taken = set()
     opened = set()  # (room, side)
     keys = {}
@@ -430,8 +563,7 @@ def check(rooms):
                 continue
             seen.add((i, x, y))
             r = rooms[i]
-            if r.pickup and r.spot == (x, y) and i not in taken \
-                    and r.pickup not in (SHOP_FEATHER, SHOP_WORMS):
+            if r.pickup and r.spot == (x, y) and i not in taken:
                 taken.add(i)
                 changed = True
                 if r.pickup == KEY:
@@ -440,11 +572,19 @@ def check(rooms):
                     tools.add(r.area)
                 elif r.pickup == EGG:
                     eggs += 1
+                    wand = wand or r.area == WAND_ROOST
             for side, (dx, dy) in STEP.items():
                 nx, ny = x + dx, y + dy
                 if 0 <= nx < W and 0 <= ny < H:
                     t = r.tiles[ny][nx]
-                    if t in "#~+x":
+                    if t == "u" and extras and wand and (i, nx, ny) in ends:
+                        _, _, _, _, to, tx, ty = ends[(i, nx, ny)]
+                        stack.append((to, 7, 8) if rooms[to].area == CAVE
+                                     else (to, tx + 1, ty))
+                    if t in "#+xu" or (t in "bs" and not extras):
+                        continue
+                    # The box carries the falcon over one tile of water.
+                    if t == "~" and (not extras or r.tiles[y][x] == "~"):
                         continue
                     if t in "wcgvhLDO" and (i, side_at(nx, ny)) not in opened:
                         s = side_at(nx, ny)
@@ -480,8 +620,17 @@ def check(rooms):
     missing = [(r.area, r.place) for i, r in enumerate(rooms)
                if not any(s[0] == i for s in seen)]
     lost = [(r.area, r.place, r.pickup) for i, r in enumerate(rooms)
-            if r.pickup not in (NOTHING, SHOP_FEATHER, SHOP_WORMS)
-            and i not in taken]
+            if r.pickup != NOTHING and i not in taken]
+    if not extras:
+        # Exactly the secrets must be out of reach without the extras.
+        hidden = {(n, to) for n, _, to, _ in SECRET_ROOMS}
+        hidden |= {(r.area, r.place) for r in rooms if r.area == CAVE}
+        vaults = {(0, place) for place, _, _ in VAULTS}
+        assert set(missing) == hidden, ("secret rooms", missing)
+        prizes = {(r.area, r.place) for r in rooms
+                  if r.pickup and (r.area, r.place) in hidden}
+        assert {(a, p) for a, p, _ in lost} == prizes | vaults, ("secrets", lost)
+        missing, lost = [], []
     if missing or lost or eggs != 9:
         sys.exit("unfinishable: eggs %d\nunreached %s\nlost %s"
                  % (eggs, missing, lost))
@@ -491,7 +640,7 @@ def side_at(x, y):
     return N if y == 0 else S if y == H - 1 else WEST if x == 0 else E
 
 
-def emit(rooms):
+def emit(rooms, tunnels):
     out = ["// Made by tools/build_nest.py. Do not edit by hand.", "#pragma once",
            "", "#include <stdint.h>", "", "namespace nest {", "",
            "struct FoeSpawn {", "  uint8_t kind, x, y;", "};", "",
@@ -510,6 +659,12 @@ def emit(rooms):
                       len(r.foes), foes))
     out += ["};", "constexpr uint16_t ROOM_COUNT = sizeof(ROOMS) / sizeof(ROOMS[0]);",
             "constexpr uint16_t HOME_ROOM = %d;" % (START[1] * OW + START[0]), ""]
+
+    out += ["// One end of a tunnel. Ends that share a bit open together.",
+            "struct Tunnel {", "  uint8_t bit, room, x, y, to, toX, toY;",
+            "};", "constexpr Tunnel TUNNELS[] = {"]
+    out += ["    {%d, %d, %d, %d, %d, %d, %d}," % t for t in tunnels]
+    out += ["};", "constexpr uint8_t CAVE_AREA = %d;" % CAVE, ""]
 
     def strings(name, values):
         out.append("constexpr const char* %s[] = {" % name)
@@ -533,8 +688,17 @@ def main():
         r.kind = ""
     for n, spec in enumerate(ROOSTS, 1):
         rooms += roost(n, spec, rng)
-    check(rooms)
-    emit(rooms)
+    # A generator of their own, so the rest of the world stays as it was.
+    rng = random.Random(77)
+    by_place = {r.place: r for r in rooms if r.area == 0}
+    for place, wall, treasure in VAULTS:
+        add_vault(by_place[place], wall, treasure, rng)
+    for number, at, to, wall in SECRET_ROOMS:
+        add_secret_room(rooms, number, at, to, wall, rng)
+    tunnels = add_tunnels(rooms, random.Random(88))
+    check(rooms, tunnels, False)
+    check(rooms, tunnels, True)
+    emit(rooms, tunnels)
     print("%d rooms, quest can be finished" % len(rooms))
 
 

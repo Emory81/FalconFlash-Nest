@@ -30,7 +30,7 @@ build up; new holes start 24 rows tall.
 | `c` `d` | gentle ramp falling to the right: `c` then `d` side by side |
 | `j` `k` | steep ramp rising to the right: `j` with `k` right above it, two tiles for a width of one |
 | `m` `n` | steep ramp falling to the right: `m` with `n` above it |
-| `R` `L` `U` `V` | direction blocks (right, left, up, down), as in Flashy Birds |
+| `R` `L` `U` `V` | direction blocks (right, left, up, down), as in Falcon Flash |
 | `~` | water: the egg is lost if its middle gets into it, and the hole starts over |
 | `S` | where the golf egg starts (one) |
 | `FF` | the hole, two tiles wide, set into the ground (one) |
@@ -52,7 +52,7 @@ count back at zero (and the bricks back).
   but a flap off it has no lift at all and only pushes sideways.
 - **Bricks:** the egg breaks one by running into it (a gentle touch just rests
   against it), and each brick it breaks slows it down.
-- **Tiles join up** as in Flashy Birds: grass, sand and cloud join to their
+- **Tiles join up** as in Falcon Flash: grass, sand and cloud join to their
   own kind and get a black outline where they meet nothing, dirt is shaded under
   grass and along the sky, wood runs along its longer line and thickens into a
   beam, and the white background is shaded along the sky. A hole that touches
@@ -111,7 +111,7 @@ python tools/golf_editor.py              # opens golf/level1.txt
 python tools/golf_editor.py golf/level2.txt
 ```
 
-It works like the Flashy Birds editor (`levels/README.md`) and needs Pillow
+It works like the Falcon Flash editor (`levels/README.md`) and needs Pillow
 (`pip install pillow`). Left-click or drag to place, `E` for the eraser,
 Shift+drag to fill, middle-click to pick up a block, right-drag to select blocks
 and left-drag to move them (Delete removes them). The wheel scrolls up and down

@@ -1,4 +1,4 @@
-# Super Flashy Birds - level6
+# Falcon Flash - level6
 # See levels/README.md for how each symbol behaves.
 HHHHHHHHHHxxxHHHHHHHHHH
 HHHHHHHHHHxjxHHHHHHHHHH

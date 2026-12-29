@@ -18,7 +18,7 @@
 #include "network/device_network.h"
 #include "power/battery_monitor.h"
 
-// The nested ordering/menu/game flow plus Flashy Birds' tile scratch buffers
+// The nested ordering/menu/game flow plus Falcon Flash's tile scratch buffers
 // exceed Arduino's default 8 KB loop-task stack.
 SET_LOOP_TASK_STACK_SIZE(16 * 1024);
 

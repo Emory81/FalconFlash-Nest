@@ -5,7 +5,7 @@ Run:   python tools/golf_editor.py              (opens golf/level1.txt)
 
 Needs Pillow (pip install pillow). It reads and writes the same text maps that
 tools/build_golf.py builds; see golf/README.md for what each block does. It
-works like tools/level_editor.py (the Flashy Birds editor).
+works like tools/level_editor.py (the Falcon Flash editor).
 """
 
 import sys
@@ -119,7 +119,7 @@ def check_level(text):
 # ------------------------------------------------------------------ drawing
 
 class Art(birds.Art):
-    """The Flashy Birds art and tile shading, plus what golf has."""
+    """The Falcon Flash art and tile shading, plus what golf has."""
 
     FLAG = 44  # the flag pole stands this far above the cup
 

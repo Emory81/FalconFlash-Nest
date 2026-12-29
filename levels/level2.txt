@@ -1,4 +1,4 @@
-# Super Flashy Birds - Level 2
+# Falcon Flash - Level 2
 # See levels/README.md for how each symbol behaves.
 #   . air (or space)   X grass ground      H dirt / background
 #   S start            N nest (goal)       O golden egg          I infinity egg

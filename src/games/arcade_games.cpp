@@ -660,7 +660,7 @@ constexpr float GOLF_BRICK_SLOW = 0.55f;
 constexpr float GOLF_FOE_BOUNCE = 4.2f;
 constexpr uint16_t GOLF_MAX_CELLS = 12000;  // columns x rows (build_golf.py)
 constexpr uint8_t GOLF_MAX_FOES = 24;
-// As in Flashy Birds: the same gravity, hops and patrol.
+// As in Falcon Flash: the same gravity, hops and patrol.
 constexpr float GOLF_FOE_GRAVITY = 0.7f;
 constexpr float GOLF_GORILLA_HOP = -4.2f;
 constexpr int GOLF_GORILLA_HOP_ONE_IN = 60;  // per frame
@@ -1271,7 +1271,7 @@ bool golfFrame(GolfBall& b, GolfGrid& grid, const GolfHole* holes,
 }
 
 // ---- Flashy Golf terrain ---------------------------------------------------
-// Grass, sand, cloud, dirt and wood join up and shade as in Flashy Birds (see
+// Grass, sand, cloud, dirt and wood join up and shade as in Falcon Flash (see
 // drawGround() in super_flashy_birds.cpp); tools/golf_editor.py draws the same.
 constexpr uint8_t GOLF_JOIN_UP = 1;
 constexpr uint8_t GOLF_JOIN_DOWN = 2;
@@ -3636,7 +3636,7 @@ void drawChessIcon(TFT_eSPI& d, int16_t x, int16_t y) {
 }
 
 void drawFlashyGolfIcon(TFT_eSPI& d, int16_t x, int16_t y) {
-  // Same sky box as the Flashy Birds and Runner tiles. The tile itself is
+  // Same sky box as the Falcon Flash and Runner tiles. The tile itself is
   // black, so without this the golf picture has no background.
   const int16_t left = x + 8;
   drawSuperFlashySkyThumbnail(d, left, y, 80, 58);

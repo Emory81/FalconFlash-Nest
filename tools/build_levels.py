@@ -1,4 +1,4 @@
-"""Build Super Flashy Birds levels from plain text maps.
+"""Build Falcon Flash levels from plain text maps.
 
 Reads levels/*.txt (natural order: level1, level2, ... level10) and writes
 include/super_flashy_levels.h. See levels/README.md for the map format.

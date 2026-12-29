@@ -1,4 +1,4 @@
-"""Visual editor for Super Flashy Birds levels (levels/*.txt).
+"""Visual editor for Falcon Flash levels (levels/*.txt).
 
 Run:   python tools/level_editor.py              (opens level1.txt)
        python tools/level_editor.py levels/level2.txt
@@ -783,7 +783,7 @@ class Editor:
                 number += 1
             path = levels.LEVELS_DIR / f"level{number}.txt"
         main = Section.blank(None, NEW_WIDTH, NEW_HEIGHT)
-        main.comments = [f"# Super Flashy Birds - {path.stem}",
+        main.comments = [f"# Falcon Flash - {path.stem}",
                          "# See levels/README.md for how each symbol behaves."]
         self.set_document([main], path, saved=False)
 

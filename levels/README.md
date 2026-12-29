@@ -1,4 +1,4 @@
-# Super Flashy Birds levels
+# Falcon Flash levels
 
 Each level is a plain text file in this folder: `level1.txt`, `level2.txt`, ...
 The game plays them in order (natural order, so `level10.txt` comes after

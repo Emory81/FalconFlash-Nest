@@ -1,22 +1,22 @@
 # Falcon Flash - level6
 # See levels/README.md for how each symbol behaves.
-HHHHHHHHHHxxxHHHHHHHHHH
-HHHHHHHHHHxjxHHHHHHHHHH
-H=========xxx=========H
-HHHHHHHHHHHlHHHHHHHHHHH
-THHHHHHHHHHHHHHHHHHHHHT
-=YHHHHHHHHHHHHHHHHHHHY=
-=HHHHwwwHHHHHHHwwwHHHH=
-=HHHHYYYHHwKwHHYYYHHHH=
-=HHHHHHHHH===HHHHHHHHH=
-=YHHHHHHHHHHHHHHHHHHHY=
-=HHwwwHHHHHHHHHHHwwwHH=
-=HHXXXHHHHHHHHHHHXXXHH=
-=HHHHHHHHHHSHHHHHHHHHH=
-=YHHHHHH==YYY==HHHHHHY=
-=HHHHHHHHHHHHHHHHHHHHH=
-=HHHHHHHHHHHHHHHHHHHHH=
-=HHwwwHHHHwwwHHHHwwwHH=
+..........xxx..........
+..........xjx..........
+.=========xxx=========.
+...........l...........
+T.....................T
+=Y...................Y=
+=....www.......www....=
+=....YYY..wKw..YYY....=
+=.........===.........=
+=Y...................Y=
+=..www...........www..=
+=..XXX...........XXX..=
+=..........S..........=
+=Y......==YYY==......Y=
+=.....................=
+=.....................=
+=..www....www....www..=
 =======================
 
 # Sublevel 0

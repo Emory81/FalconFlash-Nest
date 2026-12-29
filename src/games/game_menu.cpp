@@ -11,6 +11,7 @@
 #include "games/falcon_run.h"
 #include "games/flashy_road.h"
 #include "games/gallery.h"
+#include "games/lantern_leap.h"
 #include "games/nest_quest.h"
 #include "input/button_input.h"
 #include "network/device_network.h"
@@ -33,7 +34,7 @@ constexpr const char* GAME_NAMES[] = {
     "Falcon Run",    "Nest Quest",   "Flashy Road",
     "Flashy Dash",   "Tic Tac Toe",  "Rock Paper",
     "Brick Breaker", "Pong",         "Checkers",
-    "Chess",         "Gallery"};
+    "Chess",         "Gallery",      "Lantern Leap"};
 constexpr uint8_t GAME_COUNT = sizeof(GAME_NAMES) / sizeof(GAME_NAMES[0]);
 constexpr uint8_t VISIBLE_ROWS = 2;
 
@@ -125,6 +126,9 @@ void drawGameIcon(TFT_eSPI& display, uint8_t index, const FlappyAssets& assets,
       break;
     case 13:  // its picture is 72 x 40: centered in the tile
       drawGalleryIcon(display, x + 10, y + 7);
+      break;
+    case 14:
+      drawLanternLeapIcon(display, x, y);
       break;
     default:
       break;
@@ -392,6 +396,9 @@ void launchSelectedGame(TFT_eSPI& display, uint8_t selectedIndex) {
       break;
     case 13:
       runGallery(display);
+      break;
+    case 14:
+      runLanternLeap(display);
       break;
   }
 }

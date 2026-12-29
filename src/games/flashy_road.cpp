@@ -243,7 +243,7 @@ void drawFlashyRoadIcon(TFT_eSPI& d, int16_t x, int16_t y) {
   d.fillRect(left + 25, y + 41, 6, 3, TFT_BLACK);
   // The falcon on the near bank.
   block(left + 48, y + 45, 14, 10, 0xB36A, 0x9240);
-  block(left + 49, y + 39, 12, 7, 0xB36A, 0x9240);
-  d.fillRect(left + 49, y + 40, 12, 3, 0x0135);   // shades
+  block(left + 49, y + 39, 12, 7, 0x4DBF, 0x237F);
+  d.fillRect(left + 49, y + 40, 12, 3, TFT_BLACK);  // shades
   d.fillRect(left + 53, y + 43, 4, 3, TFT_ORANGE);  // beak
 }

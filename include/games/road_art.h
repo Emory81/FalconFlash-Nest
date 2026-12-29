@@ -339,7 +339,9 @@ void drawBird(D& d, const View& v, float x, float up, float z, Move way) {
   const Tone cream = {rgb(255, 255, 170), rgb(255, 219, 170),
                       rgb(219, 182, 85)};
   const Tone gold = {rgb(255, 255, 0), rgb(255, 182, 0), rgb(219, 109, 0)};
-  const Tone shades = {rgb(73, 146, 255), rgb(0, 36, 170), rgb(0, 0, 85)};
+  const Tone blue = {rgb(73, 182, 255), rgb(36, 109, 255), rgb(0, 73, 170)};
+  const Tone navy = {rgb(36, 73, 170), rgb(0, 36, 85), rgb(0, 0, 85)};
+  const Tone shades = {rgb(36, 36, 85), rgb(0, 0, 0), rgb(0, 0, 0)};
   // u is to the bird's right and f is ahead of it. Lower layers go first.
   struct Part {
     float u0, u1, f0, f1, y0, y1;
@@ -355,8 +357,8 @@ void drawBird(D& d, const View& v, float x, float up, float z, Move way) {
       {-0.17f, 0.17f, -0.48f, -0.4f, 0.28f, 0.46f, 1, &cream},
       {-0.42f, -0.25f, -0.2f, 0.14f, 0.22f, 0.48f, 1, &dark},     // wings
       {0.25f, 0.42f, -0.2f, 0.14f, 0.22f, 0.48f, 1, &dark},
-      {-0.21f, 0.21f, -0.1f, 0.3f, 0.56f, 0.94f, 2, &cream},     // head
-      {-0.12f, 0.12f, -0.06f, 0.22f, 0.94f, 1.02f, 2, &brown},   // cap
+      {-0.21f, 0.21f, -0.1f, 0.3f, 0.56f, 0.94f, 2, &blue},      // head
+      {-0.12f, 0.12f, -0.06f, 0.22f, 0.94f, 1.02f, 2, &navy},    // cap
       {-0.22f, 0.22f, 0.2f, 0.32f, 0.72f, 0.86f, 2, &shades},
       {-0.08f, 0.08f, 0.3f, 0.48f, 0.6f, 0.72f, 2, &gold},       // beak
   };

@@ -581,7 +581,7 @@ inline float floorOf(const Game& g, int32_t row) {
 // `since` counts the frames since the hopper died.
 template <typename D>
 void drawHopper(D& d, const View& v, const Game& g, uint8_t since) {
-  const float part = static_cast<float>(g.hop) / HOP_FRAMES;  // still to go
+  const float part = toGo(g);
   const float x = g.x + (g.fromX - g.x) * part + 0.5f;
   const float z = g.row + (g.fromRow - g.row) * part - v.camera + 0.5f;
   if (g.death == Death::Water) {  // rings spreading where it went in
@@ -626,13 +626,13 @@ void drawHopper(D& d, const View& v, const Game& g, uint8_t since) {
       floorOf(g, g.row) + (floorOf(g, g.fromRow) - floorOf(g, g.row)) * part;
   flat(d, v, x - 0.25f, x + 0.4f, z - 0.3f, z + 0.2f, ground,
        rgb(36, 36, 0));
-  drawBird(d, v, x, ground + sinf(part * 3.14159f) * 0.45f, z, g.facing);
+  const float high = flying(g) ? 1.8f : 0.45f;
+  drawBird(d, v, x, ground + sinf(part * 3.14159f) * high, z, g.facing);
 }
 
 // Where the view is: it follows the hopper across, but not right to the edges.
 inline View viewOf(const Game& g) {
-  const float x =
-      g.x + (g.fromX - g.x) * (static_cast<float>(g.hop) / HOP_FRAMES) + 0.5f;
+  const float x = g.x + (g.fromX - g.x) * toGo(g) + 0.5f;
   return {x < 5.5f ? 5.5f : x > COLS - 5.5f ? COLS - 5.5f : x, g.camera};
 }
 
@@ -667,8 +667,7 @@ void drawWorld(D& d, const Game& g, const Art& art, uint8_t since) {
   for (int32_t row = first; row <= last; ++row) drawGround(d, v, g, row);
 
   // Things standing up are drawn far to near, so nearer ones overlap.
-  const float shown = g.row + (g.fromRow - g.row) *
-                                  (static_cast<float>(g.hop) / HOP_FRAMES);
+  const float shown = g.row + (g.fromRow - g.row) * toGo(g);
   const int32_t hopperRow = static_cast<int32_t>(floorf(shown));
   for (int32_t row = last; row >= first; --row) {
     const Lane& lane = laneAt(g, row);

@@ -46,10 +46,6 @@ road::Move moveFor(Button button) {
 const char* causeOf(const road::Game& game) {
   if (game.death == road::Death::Foe) {
     switch (game.killer) {
-      case road::Foe::Gorilla:
-        return "Gorilla got you!";
-      case road::Foe::RedGorilla:
-        return "Red gorilla!";
       case road::Foe::Fox:
         return "Outfoxed!";
       case road::Foe::Frog:
@@ -261,6 +257,8 @@ void runFlashyRoad(TFT_eSPI& display) {
         }
         audioPlayTone(220, 90);
         audioPlayTone(150, 140);
+      } else if (events & road::SHOVED) {
+        audioPlayTone(196, 60);
       } else if (events & road::GOT_WATCH) {
         audioPlayTone(523, 120);
       } else if (events & road::GOT_EGG) {

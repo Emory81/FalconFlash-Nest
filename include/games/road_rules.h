@@ -30,13 +30,16 @@ constexpr uint32_t PASS_FRAMES =
 enum class Kind : uint8_t { Grass, Road, River, Rail };
 enum class Move : uint8_t { None, Forward, Back, Left, Right };
 enum class Death : uint8_t { None, Car, Train, Water, Swept, Hawk, Foe };
-// The enemies of the grass. A gorilla stands guard, a red gorilla patrols, a
-// fox pounces, a glow frog hops about and a MagiCcoon throws magic.
+// The enemies of the grass. A gorilla stands guard and a red gorilla patrols,
+// and both only shove; a fox pounces, a glow frog hops about and a MagiCcoon throws magic.
 enum class Foe : uint8_t { None, Gorilla, RedGorilla, Fox, Frog, Mage };
 constexpr int32_t FOE_ROW = 12;  // none nearer the start than this
 
 // Things that happened in a step, as bits.
-constexpr uint8_t HOPPED = 1, GOT_EGG = 2, DIED = 4, GOT_WATCH = 8;
+constexpr uint8_t HOPPED = 1, GOT_EGG = 2, DIED = 4, GOT_WATCH = 8, SHOVED = 16;
+constexpr int SHOVE_TILES = 6;         // how far a gorilla flings the hopper
+constexpr uint8_t FLING_FRAMES = 14;   // in the air
+constexpr uint8_t STUN_FRAMES = 20;    // no hopping until a little after
 
 struct Lane {
   Kind kind;
@@ -73,8 +76,10 @@ struct Game {
   float fromX;  // where the hop in progress began
   int32_t fromRow;
   uint8_t hop;  // frames of it still to go
+  uint8_t span;  // and how many it takes in all
   Move facing;
   Move queued;  // pressed in mid hop
+  uint8_t stun;  // frames left reeling from a shove
 
   float camera;  // the row at the bottom of the screen
   int32_t furthest;
@@ -95,6 +100,12 @@ inline Lane& laneAt(Game& g, int32_t row) { return g.lanes[row % LANES]; }
 inline const Lane& laneAt(const Game& g, int32_t row) {
   return g.lanes[row % LANES];
 }
+
+// How much of the hop or fling in progress is still to come, 1 down to 0.
+inline float toGo(const Game& g) {
+  return g.hop > 0 ? static_cast<float>(g.hop) / g.span : 0.0f;
+}
+inline bool flying(const Game& g) { return g.hop > 0 && g.span > HOP_FRAMES; }
 
 inline uint32_t score(const Game& g) { return g.furthest - START_ROW; }
 
@@ -346,9 +357,51 @@ inline bool tryHop(Game& g, Move move) {
   g.fromX = g.x;
   g.row = row;
   g.x = x;
-  g.hop = HOP_FRAMES;
+  g.hop = g.span = HOP_FRAMES;
   g.started = true;
   return true;
+}
+
+inline bool isGorilla(Foe foe) {
+  return foe == Foe::Gorilla || foe == Foe::RedGorilla;
+}
+
+// Fling the hopper through the air, `first` way if it can land there, or else
+// back or to a side, as far as SHOVE_TILES. Traffic and water where it comes
+// down are as dangerous as ever.
+inline void shove(Game& g, Move first) {
+  const Move ways[] = {first, Move::Back, Move::Left, Move::Right};
+  g.queued = Move::None;
+  g.stun = STUN_FRAMES;
+  g.hop = 0;
+  for (const Move way : ways) {
+    for (int far = SHOVE_TILES; far > 0; --far) {
+      int32_t row = g.row;
+      float x = g.x;
+      if (way == Move::Forward) row += far;
+      if (way == Move::Back) row -= far;
+      if (way == Move::Left) x -= far;
+      if (way == Move::Right) x += far;
+      // Rows ahead of those made, and ones long gone, cannot be landed on.
+      if (row < 0 || row >= g.built || row < g.built - LANES) continue;
+      if (laneAt(g, row).kind != Kind::River) x = floorf(x + 0.5f);
+      if (x < 0 || x > COLS - 1) continue;
+      if (blockedAt(g, row, static_cast<int>(x + 0.5f))) continue;
+      g.fromRow = g.row;
+      g.fromX = g.x;
+      g.row = row;
+      g.x = x;
+      g.hop = g.span = FLING_FRAMES;
+      return;
+    }
+  }
+}
+
+inline Move opposite(Move move) {
+  return move == Move::Forward ? Move::Back
+         : move == Move::Back  ? Move::Forward
+         : move == Move::Left  ? Move::Right
+                               : Move::Left;
 }
 
 // One frame. `move` is a button pressed since the last one.
@@ -378,7 +431,11 @@ inline uint8_t step(Game& g, Move move) {
   }
   if (g.hop > 0) --g.hop;
 
-  if (move != Move::None) g.queued = move;
+  if (g.stun > 0) {
+    --g.stun;
+  } else if (move != Move::None) {
+    g.queued = move;
+  }
   if (g.hop == 0 && g.queued != Move::None) {
     // Landing comes first: a hop may not skip over the water.
     const Lane& here = laneAt(g, g.row);
@@ -393,25 +450,40 @@ inline uint8_t step(Game& g, Move move) {
   const int32_t row = arrived ? g.row : g.fromRow;
   const float x = arrived ? g.x : g.fromX;
   Lane& lane = laneAt(g, row);
-  if (arrived && g.row > g.furthest) g.furthest = g.row;
-  if (arrived && lane.egg >= 0 && static_cast<int>(floorf(x + 0.5f)) == lane.egg) {
+  if (flying(g)) {
+    // Nothing is reached or picked up in mid air.
+  } else if (arrived && g.row > g.furthest) g.furthest = g.row;
+  if (arrived && !flying(g) && lane.egg >= 0 && static_cast<int>(floorf(x + 0.5f)) == lane.egg) {
     lane.egg = -1;
     ++g.eggs;
     events |= GOT_EGG;
   }
-  if (arrived && lane.watch >= 0 &&
+  if (arrived && !flying(g) && lane.watch >= 0 &&
       static_cast<int>(floorf(x + 0.5f)) == lane.watch) {
     lane.watch = -1;
     g.freeze = FREEZE_FRAMES;
     events |= GOT_WATCH;
   }
 
-  if (lane.kind == Kind::Road) {
+  if (flying(g)) {
+    // Over everything until it lands.
+  } else if (lane.kind == Kind::Road) {
     for (uint8_t i = 0; i < lane.count; ++i) {
       const float left = itemLeft(lane, i);
       if (x + 0.8f > left && x + 0.2f < left + lane.length) {
         g.death = Death::Car;
       }
+    }
+  } else if (lane.kind == Kind::Grass && isGorilla(lane.foe)) {
+    const FoePose pose = foePose(lane, g.clock);
+    // Not again while still flying from the last one.
+    if (g.stun == 0 && fabsf(x - pose.x) < 0.65f) {
+      // Bounced back off its own hop, or else swept along by the gorilla.
+      const bool hopped = g.hop > 0;
+      // From the tile it has reached, not the one it left.
+      shove(g, hopped ? opposite(g.facing)
+                      : pose.dir > 0 ? Move::Right : Move::Left);
+      events |= SHOVED;
     }
   } else if (lane.kind == Kind::Grass && lane.foe != Foe::None) {
     float spell;
@@ -439,8 +511,13 @@ inline uint8_t step(Game& g, Move move) {
     g.camera += 0.007f + far * 0.00006f;
   }
   const float wanted = g.row - FOLLOW_ROWS;
-  if (wanted > g.camera) g.camera += (wanted - g.camera) * 0.15f;
-  if (g.death == Death::None && g.row + 0.5f < g.camera) g.death = Death::Hawk;
+  // It also goes back after a hopper flung behind it.
+  if (wanted > g.camera || (g.stun > 0 && wanted >= 0)) {
+    g.camera += (wanted - g.camera) * 0.15f;
+  }
+  if (g.death == Death::None && g.stun == 0 && g.row + 0.5f < g.camera) {
+    g.death = Death::Hawk;
+  }
   extend(g);
 
   if (g.death != Death::None) events |= DIED;

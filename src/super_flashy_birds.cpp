@@ -5856,9 +5856,13 @@ void showHowToPlay(TFT_eSPI& d) {
     d.drawString(row[0], 8, y);
     d.setTextColor(TFT_WHITE, BACK);
     d.drawString(row[1], 50, y);
-    y += 14;
+    y += 13;
   }
   d.setTextDatum(TC_DATUM);
+  d.setTextColor(TFT_ORANGE, BACK);
+  d.drawString("Press only one button at a time, or it glitches!",
+               d.width() / 2, y + 2);
+  d.setTextColor(TFT_WHITE, BACK);
   d.drawString("Press any button to go back", d.width() / 2, d.height() - 16);
   waitForChoice();
 }

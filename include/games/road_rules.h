@@ -17,6 +17,7 @@ constexpr int START_ROW = 2;
 constexpr int START_COL = 7;
 constexpr int SAFE_ROWS = 5;  // plain grass at the start
 constexpr uint8_t HOP_FRAMES = 4;
+constexpr uint16_t FREEZE_FRAMES = 100;  // how long the watch stops time
 constexpr float FOLLOW_ROWS = 3.0f;  // rows kept below the hopper
 
 // A train is announced, then crosses.
@@ -28,10 +29,14 @@ constexpr uint32_t PASS_FRAMES =
 
 enum class Kind : uint8_t { Grass, Road, River, Rail };
 enum class Move : uint8_t { None, Forward, Back, Left, Right };
-enum class Death : uint8_t { None, Car, Train, Water, Swept, Hawk };
+enum class Death : uint8_t { None, Car, Train, Water, Swept, Hawk, Foe };
+// The enemies of the grass. A gorilla stands guard, a red gorilla patrols, a
+// fox pounces, a glow frog hops about and a MagiCcoon throws magic.
+enum class Foe : uint8_t { None, Gorilla, RedGorilla, Fox, Frog, Mage };
+constexpr int32_t FOE_ROW = 12;  // none nearer the start than this
 
 // Things that happened in a step, as bits.
-constexpr uint8_t HOPPED = 1, GOT_EGG = 2, DIED = 4;
+constexpr uint8_t HOPPED = 1, GOT_EGG = 2, DIED = 4, GOT_WATCH = 8;
 
 struct Lane {
   Kind kind;
@@ -44,6 +49,9 @@ struct Lane {
   uint16_t blocked;  // grass: a bit for each tree or rock
   uint16_t rocks;    // which of those are rocks
   int8_t egg;        // the column of a golden egg, or -1
+  int8_t watch;      // the column of a pocket watch, or -1
+  Foe foe;           // grass: the enemy in the row
+  int8_t home;       // the leftmost column it goes to
   uint16_t period;   // rail: frames from one train to the next
   uint16_t phase;
 };
@@ -53,6 +61,8 @@ struct Game {
   int32_t built;  // rows made so far
   uint32_t random;
   uint32_t tick;
+  uint32_t clock;   // the world's time, which the watch stops
+  uint16_t freeze;  // frames it stays stopped
   Kind band;       // the kind of rows being made
   uint8_t left;    // how many more of them
   int8_t path;     // a column of the grass that is always open
@@ -71,6 +81,7 @@ struct Game {
   uint16_t eggs;
   bool started;  // the screen creeps once the first hop is made
   Death death;
+  Foe killer;  // which enemy, when death is Foe
 };
 
 inline uint32_t roll(Game& g, uint32_t limit) {
@@ -109,11 +120,90 @@ inline float trainLeft(const Lane& lane, uint32_t tick) {
   return lane.dir > 0 ? gone - TRAIN_LENGTH : COLS - gone;
 }
 
+// Where a row's enemy is at a moment.
+struct FoePose {
+  float x;     // its left edge
+  float lift;  // off the ground, mid leap
+  int8_t dir;  // the way it is heading
+};
+
+inline FoePose foePose(const Lane& lane, uint32_t clock) {
+  const uint32_t t = clock + lane.phase;
+  FoePose pose = {static_cast<float>(lane.home), 0, 1};
+  if (lane.foe == Foe::RedGorilla) {  // three tiles along and back
+    const float gone = fmodf(t * 0.025f, 6.0f);
+    pose.x += gone < 3 ? gone : 6 - gone;
+    pose.dir = gone < 3 ? 1 : -1;
+  } else if (lane.foe == Foe::Fox) {  // waits, then leaps two tiles
+    const uint32_t k = t % 100;
+    float along = k < 50 ? 0.0f : 1.0f;
+    if ((k >= 38 && k < 50) || k >= 88) {
+      const float part = (k % 50 - 38) / 12.0f;
+      along = k < 50 ? part : 1 - part;
+      pose.lift = sinf(part * 3.14159f) * 0.5f;
+    }
+    pose.x += 2 * along;
+    pose.dir = k >= 38 && k < 88 ? 1 : -1;
+  } else if (lane.foe == Foe::Frog) {  // a tile at a time, and back
+    static const int8_t SPOTS[] = {0, 1, 2, 1};
+    const uint32_t n = t / 40 % 4, k = t % 40;
+    pose.x += SPOTS[n];
+    if (k >= 30) {
+      const float part = (k - 30) / 10.0f;
+      pose.x += (SPOTS[(n + 1) % 4] - SPOTS[n]) * part;
+      pose.lift = sinf(part * 3.14159f) * 0.5f;
+    }
+  } else if (lane.foe == Foe::Mage) {  // faces the longer side of the row
+    pose.dir = lane.home < COLS / 2 ? 1 : -1;
+  }
+  return pose;
+}
+
+// A MagiCcoon gathers its magic, then throws it along the row.
+constexpr uint32_t CAST_FRAMES = 110, CHARGE_FRAMES = 30;
+constexpr float SPELL_SPEED = 0.16f;
+
+inline bool charging(const Lane& lane, uint32_t clock) {
+  return (clock + lane.phase) % CAST_FRAMES < CHARGE_FRAMES;
+}
+
+// True, with its left edge in `x`, while a spell is in flight.
+inline bool spellAt(const Lane& lane, uint32_t clock, float& x) {
+  if (lane.foe != Foe::Mage || charging(lane, clock)) return false;
+  const uint32_t flown = (clock + lane.phase) % CAST_FRAMES - CHARGE_FRAMES;
+  x = lane.home + foePose(lane, clock).dir * (0.6f + flown * SPELL_SPEED);
+  return x > -1 && x < COLS;
+}
+
+// Put an enemy in some grass rows. `low` to `high` is the way through, which
+// an enemy that never moves must leave open.
+inline void placeFoe(Game& g, Lane& lane, int low, int high) {
+  if (roll(g, 100) >= 45) return;
+  const uint32_t pick = roll(g, 100);
+  const Foe foe = pick < 28   ? Foe::Gorilla
+                  : pick < 48 ? Foe::RedGorilla
+                  : pick < 68 ? Foe::Fox
+                  : pick < 86 ? Foe::Frog
+                              : Foe::Mage;
+  const int reach = foe == Foe::RedGorilla                  ? 3
+                    : foe == Foe::Fox || foe == Foe::Frog ? 2
+                                                            : 0;
+  const int home = 1 + roll(g, COLS - 2 - reach);
+  if (reach == 0 && home >= low && home <= high) return;
+  lane.foe = foe;
+  lane.home = home;
+  lane.phase = roll(g, 1000);
+  for (int col = home; col <= home + reach; ++col) {
+    lane.blocked &= ~(1u << col);
+  }
+}
+
 inline void buildRow(Game& g) {
   const int32_t row = g.built++;
   Lane& lane = laneAt(g, row);
   lane = {};
   lane.egg = -1;
+  lane.watch = -1;
 
   if (row < SAFE_ROWS) {
     lane.kind = Kind::Grass;
@@ -155,6 +245,7 @@ inline void buildRow(Game& g) {
     const int high = next < g.path ? g.path : next;
     for (int col = low; col <= high; ++col) lane.blocked &= ~(1u << col);
     g.path = next;
+    if (row >= FOE_ROW) placeFoe(g, lane, low, high);
   } else if (lane.kind == Kind::Road) {
     lane.dir = roll(g, 2) ? 1 : -1;
     const bool truck = roll(g, 100) < 25;
@@ -186,7 +277,18 @@ inline void buildRow(Game& g) {
   if ((lane.kind == Kind::Grass || lane.kind == Kind::Road) &&
       roll(g, 100) < 14) {
     const int col = 1 + roll(g, COLS - 2);
-    if ((lane.blocked >> col & 1) == 0) lane.egg = col;
+    const bool taken = lane.foe != Foe::None && col == lane.home;
+    if ((lane.blocked >> col & 1) == 0 && !taken) lane.egg = col;
+  }
+
+  // Much rarer than eggs.
+  if ((lane.kind == Kind::Grass || lane.kind == Kind::Road) &&
+      roll(g, 100) < 4) {
+    const int col = 1 + roll(g, COLS - 2);
+    const bool taken = lane.foe != Foe::None && col == lane.home;
+    if ((lane.blocked >> col & 1) == 0 && col != lane.egg && !taken) {
+      lane.watch = col;
+    }
   }
 }
 
@@ -252,7 +354,14 @@ inline bool tryHop(Game& g, Move move) {
 // One frame. `move` is a button pressed since the last one.
 inline uint8_t step(Game& g, Move move) {
   ++g.tick;
-  for (int32_t row = g.built - LANES; row < g.built; ++row) {
+  // While time is stopped nothing moves but the hopper.
+  const bool frozen = g.freeze > 0;
+  if (frozen) {
+    --g.freeze;
+  } else {
+    ++g.clock;
+  }
+  for (int32_t row = g.built - LANES; !frozen && row < g.built; ++row) {
     if (row < 0) continue;
     Lane& lane = laneAt(g, row);
     if (lane.count == 0) continue;
@@ -263,7 +372,7 @@ inline uint8_t step(Game& g, Move move) {
 
   uint8_t events = 0;
   // The water carries whoever has landed on it.
-  if (g.hop == 0 && laneAt(g, g.row).kind == Kind::River) {
+  if (!frozen && g.hop == 0 && laneAt(g, g.row).kind == Kind::River) {
     const Lane& lane = laneAt(g, g.row);
     g.x += lane.dir * lane.speed;
   }
@@ -290,6 +399,12 @@ inline uint8_t step(Game& g, Move move) {
     ++g.eggs;
     events |= GOT_EGG;
   }
+  if (arrived && lane.watch >= 0 &&
+      static_cast<int>(floorf(x + 0.5f)) == lane.watch) {
+    lane.watch = -1;
+    g.freeze = FREEZE_FRAMES;
+    events |= GOT_WATCH;
+  }
 
   if (lane.kind == Kind::Road) {
     for (uint8_t i = 0; i < lane.count; ++i) {
@@ -298,8 +413,15 @@ inline uint8_t step(Game& g, Move move) {
         g.death = Death::Car;
       }
     }
-  } else if (lane.kind == Kind::Rail && trainThere(lane, g.tick)) {
-    const float left = trainLeft(lane, g.tick);
+  } else if (lane.kind == Kind::Grass && lane.foe != Foe::None) {
+    float spell;
+    if (fabsf(x - foePose(lane, g.clock).x) < 0.65f ||
+        (spellAt(lane, g.clock, spell) && fabsf(x - spell) < 0.55f)) {
+      g.death = Death::Foe;
+      g.killer = lane.foe;
+    }
+  } else if (lane.kind == Kind::Rail && trainThere(lane, g.clock)) {
+    const float left = trainLeft(lane, g.clock);
     if (x + 0.8f > left && x + 0.2f < left + TRAIN_LENGTH) {
       g.death = Death::Train;
     }
@@ -312,7 +434,7 @@ inline uint8_t step(Game& g, Move move) {
   }
 
   // The screen follows the hopper up, and creeps on if it waits.
-  if (g.started) {
+  if (g.started && !frozen) {
     const uint32_t far = score(g) < 150 ? score(g) : 150;
     g.camera += 0.007f + far * 0.00006f;
   }

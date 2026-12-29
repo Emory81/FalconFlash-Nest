@@ -1,6 +1,7 @@
 #include "games/flashy_road.h"
 
 #include <Arduino.h>
+#include <Preferences.h>
 
 #include <cstdio>
 #include <memory>
@@ -14,12 +15,16 @@
 
 // Controls (only one button can be read at a time):
 //   BTN3 hop forward, BTN2 hop back, BTN1 left, BTN4 right.
-//   Hold BTN3 for 3 seconds to exit.
+//   Holding one of them keeps hopping that way.
+//   Hold BTN3 for 3 seconds without the falcon moving to exit.
 namespace {
 constexpr uint32_t FRAME_MS = 30;
 constexpr uint32_t EXIT_HOLD_MS = 3000;
 constexpr uint32_t EXIT_SHOW_MS = 800;
+constexpr uint32_t REPEAT_MS = 200;  // held this long, a button repeats
 constexpr const char* BOARD = "road";
+constexpr const char* EGG_BOARD = "roadeggs";  // the most eggs in one run
+constexpr const char* TOTAL_KEY = "eggs";      // every egg ever, in BOARD
 
 enum class State : uint8_t { Ready, Playing, Dying, Over };
 
@@ -38,8 +43,22 @@ road::Move moveFor(Button button) {
   }
 }
 
-const char* causeOf(road::Death death) {
-  switch (death) {
+const char* causeOf(const road::Game& game) {
+  if (game.death == road::Death::Foe) {
+    switch (game.killer) {
+      case road::Foe::Gorilla:
+        return "Gorilla got you!";
+      case road::Foe::RedGorilla:
+        return "Red gorilla!";
+      case road::Foe::Fox:
+        return "Outfoxed!";
+      case road::Foe::Frog:
+        return "Glow frog!";
+      default:
+        return "MagiCcoon magic!";
+    }
+  }
+  switch (game.death) {
     case road::Death::Car:
       return "Flattened!";
     case road::Death::Train:
@@ -69,9 +88,27 @@ void shadowed(TFT_eSPI& d, const char* s, int16_t x, int16_t y, uint16_t color,
   label(d, s, x, y, color, size, datum);
 }
 
+// Every egg collected in all runs, kept in flash.
+uint32_t loadTotalEggs() {
+  Preferences preferences;
+  preferences.begin(BOARD, true);
+  const uint32_t total = preferences.getUInt(TOTAL_KEY, 0);
+  preferences.end();
+  return total;
+}
+
+void saveTotalEggs(uint32_t total) {
+  Preferences preferences;
+  preferences.begin(BOARD, false);
+  preferences.putUInt(TOTAL_KEY, total);
+  preferences.end();
+}
+
 struct Screen {
   State state;
   uint32_t best;
+  uint32_t bestEggs;
+  uint32_t totalEggs;  // from the runs before this one
   bool newBest;
   uint32_t heldMs;
 };
@@ -89,6 +126,17 @@ void drawScene(TFT_eSPI& d, const road::Game& game, const road::Art& art,
   shadowed(d, line, 6, 34, TFT_WHITE, 1, TL_DATUM);
   snprintf(line, sizeof(line), "Eggs %u", game.eggs);
   shadowed(d, line, road::W - 6, 6, TFT_YELLOW, 2, TR_DATUM);
+  snprintf(line, sizeof(line), "Best %lu",
+           static_cast<unsigned long>(screen.bestEggs));
+  shadowed(d, line, road::W - 6, 26, TFT_WHITE, 1, TR_DATUM);
+  snprintf(line, sizeof(line), "Total %lu",
+           static_cast<unsigned long>(screen.totalEggs + game.eggs));
+  shadowed(d, line, road::W - 6, 36, TFT_WHITE, 1, TR_DATUM);
+  if (game.freeze > 0 && game.death == road::Death::None) {
+    snprintf(line, sizeof(line), "Time stop %lu",
+             static_cast<unsigned long>(game.freeze * FRAME_MS / 1000 + 1));
+    shadowed(d, line, road::W / 2, 12, TFT_CYAN, 2, MC_DATUM);
+  }
 
   if (screen.state == State::Ready) {
     d.fillRoundRect(40, 50, road::W - 80, 78, 6, TFT_BLACK);
@@ -96,11 +144,11 @@ void drawScene(TFT_eSPI& d, const road::Game& game, const road::Art& art,
     label(d, "FLASHY ROAD", road::W / 2, 68, TFT_YELLOW, 3);
     label(d, "3 forward   2 back", road::W / 2, 94, TFT_WHITE);
     label(d, "1 left   4 right", road::W / 2, 106, TFT_WHITE);
-    label(d, "Press 3 to hop. Hold 3: exit", road::W / 2, 119, TFT_LIGHTGREY);
+    label(d, "Hold to keep going. Hold 3 still: exit", road::W / 2, 119, TFT_LIGHTGREY);
   } else if (screen.state == State::Over) {
     d.fillRoundRect(40, 60, road::W - 80, 70, 6, TFT_BLACK);
     d.drawRoundRect(40, 60, road::W - 80, 70, 6, TFT_YELLOW);
-    label(d, causeOf(game.death), road::W / 2, 78, TFT_YELLOW, 2);
+    label(d, causeOf(game), road::W / 2, 78, TFT_YELLOW, 2);
     snprintf(line, sizeof(line), "%s %lu",
              screen.newBest ? "New best!" : "Score",
              static_cast<unsigned long>(road::score(game)));
@@ -135,14 +183,29 @@ void runFlashyRoad(TFT_eSPI& display) {
   // A missing picture is replaced by a plain shape.
   GameAssetImage egg;
   loadGameAssetImage("super/gold_egg.rgb565", "rgb565", egg);
-  const road::Art art = {egg.pixels(), egg.width, egg.height};
+  GameAssetImage watch;
+  loadGameAssetImage("super/pocket_watch.rgb565", "rgb565", watch);
+  const road::Art art = {egg.pixels(),   egg.width,   egg.height,
+                         watch.pixels(), watch.width, watch.height};
 
   const std::unique_ptr<road::Game> game(new road::Game);
   road::reset(*game, esp_random());
-  Screen screen = {State::Ready, leaderboardBest(BOARD), false, 0};
+  Screen screen = {State::Ready, leaderboardBest(BOARD),
+                   leaderboardBest(EGG_BOARD), loadTotalEggs(), false, 0};
   uint8_t since = 0;  // frames since the hopper died
   uint32_t lastFrame = 0;
-  uint32_t heldSince = 0;
+  uint32_t heldSince = 0;  // BTN3, with the falcon not moving
+  Button down = Button::None;
+  uint32_t downSince = 0;
+
+  // Save a run's eggs, once, when it ends or is left.
+  const auto bankEggs = [&]() {
+    if (game->eggs == 0) return;
+    saveTotalEggs(screen.totalEggs + game->eggs);
+    if (leaderboardRecordScore(EGG_BOARD, game->eggs)) {
+      screen.bestEggs = game->eggs;
+    }
+  };
 
   while (true) {
     Button pressed = Button::None;
@@ -153,7 +216,12 @@ void runFlashyRoad(TFT_eSPI& display) {
       delay(2);
     }
     lastFrame = millis();
-    if (readButton() == Button::Button3) {
+    const Button held = readButton();
+    if (held != down) {
+      down = held;
+      downSince = lastFrame;
+    }
+    if (held == Button::Button3) {
       if (heldSince == 0) heldSince = lastFrame;
       screen.heldMs = lastFrame - heldSince;
       if (screen.heldMs >= EXIT_HOLD_MS) break;
@@ -165,25 +233,36 @@ void runFlashyRoad(TFT_eSPI& display) {
     if (screen.state == State::Over) {
       road::step(*game, road::Move::None);  // the traffic carries on
       if (pressed == Button::Button3) {
+        screen.totalEggs += game->eggs;
         road::reset(*game, esp_random());
         screen.state = State::Ready;
         screen.newBest = false;
         since = 0;
       }
     } else {
-      const road::Move move = moveFor(pressed);
+      road::Move move = moveFor(pressed);
+      // A button kept down hops again as soon as the last hop is over.
+      if (move == road::Move::None && screen.state == State::Playing &&
+          game->hop == 0 && lastFrame - downSince >= REPEAT_MS) {
+        move = moveFor(down);
+      }
       if (screen.state == State::Ready && move != road::Move::None) {
         screen.state = State::Playing;
       }
       const uint8_t events = road::step(*game, move);
+      // Holding forward to run is not asking to exit.
+      if (events & road::HOPPED) heldSince = 0;
       if (events & road::DIED) {
         screen.state = State::Dying;
+        bankEggs();
         if (leaderboardRecordScore(BOARD, road::score(*game))) {
           screen.best = road::score(*game);
           screen.newBest = true;
         }
         audioPlayTone(220, 90);
         audioPlayTone(150, 140);
+      } else if (events & road::GOT_WATCH) {
+        audioPlayTone(523, 120);
       } else if (events & road::GOT_EGG) {
         audioPlayTone(1568, 50);
       } else if (events & road::HOPPED) {
@@ -213,9 +292,12 @@ void runFlashyRoad(TFT_eSPI& display) {
     }
   }
 
+  // Left in mid run: its eggs still count.
+  if (screen.state == State::Playing) bankEggs();
   audioEnd();
   frame.deleteSprite();
   egg.release();
+  watch.release();
   waitForButtonRelease();
 }
 

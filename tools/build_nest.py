@@ -437,8 +437,23 @@ CAVES = [((1, 2), 2, 1, TROVE), ((5, 2), 0, 2, FEATHER),
          ((2, 1), 1, 2, SATCHEL)]
 # Screens whose bushes are only bushes.
 PLAIN_BUSHES = [(3, 4), (1, 1), (3, 3), (0, 3), (4, 4)]
-# The tunnel to the treasure island: screen and which bush.
-ISLAND = ((3, 4), 0)
+# The tunnel to the treasure island: a bush set in a screen's top wall.
+ISLAND = ((3, 4), 2)  # screen, column
+# n sand, r grass, f flowers, m shrub, p palm, u the way back, X the bottle.
+# All land stays two tiles from the edge, so the box cannot leave.
+ISLAND_MAP = [
+    "~~~~~~~~~~~~~~~~",
+    "~~~~~~~~~~~~~~~~",
+    "~~~~~nnm~~~nn~~~",
+    "~~~nnrrpnnnnnn~~",
+    "~~nmrrfrnnXnpn~~",
+    "~~nrrprfrnnnnm~~",
+    "~~~nnunrrnnnn~~~",
+    "~~~mnnnnr~~nn~~~",
+    "~~~~nn~~~~~~~~~~",
+    "~~~~~~~~~~~~~~~~",
+    "~~~~~~~~~~~~~~~~",
+]
 # The one Infinity egg in a bush: screen and which bush. It looks like any other.
 BUSH_EGG = ((2, 2), 0)
 # Screens with an Infinity egg in one of their trees or rocks, which a bomb or
@@ -453,15 +468,8 @@ def island(rng):
     """An island in a lake, with a bottle buried where the X is."""
     r = Room(CAVE, (6, 1))
     r.kind = "x"
-    r.tiles = [["#" if x in (0, W - 1) or y in (0, H - 1) else "~"
-                for x in range(W)] for y in range(H)]
-    for y in range(3, 8):
-        for x in range(4, 12):
-            r.tiles[y][x] = "."
-    for (x, y) in ((4, 3), (11, 3), (11, 7), (4, 7)):
-        r.tiles[y][x] = "~"
-    r.tiles[6][5] = "u"  # the way back
-    r.tiles[4][10] = "X"
+    assert len(ISLAND_MAP) == H and all(len(row) == W for row in ISLAND_MAP)
+    r.tiles = [list(row) for row in ISLAND_MAP]
     r.pickup = BOTTLE
     r.spot = (10, 4)
     return r
@@ -539,8 +547,10 @@ def add_tunnels(rooms, rng):
     tunnels = []
     for bit, ((a, i), (b, j)) in enumerate(WARPS):
         ra, rb = index[(0, a)], index[(0, b)]
-        tunnels.append((bit, ra) + BUSHES[i] + (rb,) + BUSHES[j])
-        tunnels.append((bit, rb) + BUSHES[j] + (ra,) + BUSHES[i])
+        tunnels.append((bit, ra) + BUSHES[i]
+                       + (rb, BUSHES[j][0] + 1, BUSHES[j][1]))
+        tunnels.append((bit, rb) + BUSHES[j]
+                       + (ra, BUSHES[i][0] + 1, BUSHES[i][1]))
     for n, (place, i, count, treasure) in enumerate(CAVES):
         first = Room(CAVE, (2 * n, 1))
         first.open.add(S)  # back up the tunnel
@@ -561,12 +571,14 @@ def add_tunnels(rooms, rng):
                        + (len(rooms), 0, 0))
         rooms += cave
     # The island last, so that saved room numbers stay as they were.
-    place, i = ISLAND
+    place, column = ISLAND
     bit = len(WARPS) + len(CAVES)
     here, there = index[(0, place)], len(rooms)
     rooms.append(island(rng))
-    tunnels.append((bit, here) + BUSHES[i] + (there, 6, 6))
-    tunnels.append((bit, there, 5, 6, here) + BUSHES[i])
+    rooms[here].tiles[0][column] = "u"
+    rooms[here].tiles[1][column] = "."  # the tree that stood below it
+    tunnels.append((bit, here, column, 0, there, 6, 6))
+    tunnels.append((bit, there, 5, 6, here, column, 1))
     return tunnels
 
 
@@ -661,8 +673,8 @@ def check(rooms, tunnels, eggs_hidden, extras):
                         if rooms[to].area == CAVE:
                             stack.append((to, tx, ty) if tx else (to, 7, 8))
                         else:
-                            stack.append((to, tx + 1, ty))
-                    if t in "#+xu" or (t in "bs" and not extras):
+                            stack.append((to, tx, ty))
+                    if t in "#+xump" or (t in "bs" and not extras):
                         continue
                     # The box carries the falcon over one tile of water.
                     if t == "~" and (not extras or r.tiles[y][x] == "~"):

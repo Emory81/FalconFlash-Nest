@@ -488,7 +488,7 @@ char tileAt(const Game& g, uint8_t room, int tx, int ty) {
       return '.';
     }
   }
-  if (t == 'X') return getBit(g.save.blasted, room) ? '.' : 'X';
+  if (t == 'X') return getBit(g.save.blasted, room) ? 'n' : 'X';
   if (t == 'u') {
     const nest::Tunnel* way = tunnelAt(room, tx, ty);
     return way != nullptr && (g.save.tunnels >> way->bit & 1) ? 'U' : 'u';
@@ -510,7 +510,7 @@ char tileAt(const Game& g, uint8_t room, int tx, int ty) {
 bool blocksFalcon(const Game& g, char t) {
   if (t == 'h') return !has(g, CLOAK);
   if (t == 'D') return foesAlive(g);
-  return strchr("#+xwcgvLObsu", t) != nullptr;
+  return strchr("#+xwcgvLObsump", t) != nullptr;
 }
 
 bool blocksFoe(char t) { return strchr(".,:=", t) == nullptr; }
@@ -1265,7 +1265,7 @@ void takeTunnel(Game& g, Music& music) {
     enterRoom(g, way->to, 8 * TILE, 8 * TILE + 8, music);
     g.dir = UP;
   } else {  // out beside the bush at the far end
-    enterRoom(g, way->to, (way->toX + 1) * TILE + 10, way->toY * TILE + 10,
+    enterRoom(g, way->to, way->toX * TILE + 10, way->toY * TILE + 10,
               music);
     g.dir = DOWN;
     say(g, "Whoosh! Somewhere else.", 45);
@@ -1719,10 +1719,44 @@ void drawBomb(TFT_eSPI& d, int x, int y, bool lit) {
   if (lit) d.fillRect(x + 4, y - 8, 3, 3, TFT_YELLOW);
 }
 
+// The treasure island has its own sand and sea.
+constexpr Theme ISLE = {0xEE52, 0xCD6D, 0x2C45, 0x4DE8, 0};
+
+void drawShrub(TFT_eSPI& d, int x, int y) {
+  d.fillCircle(x + 6, y + 13, 6, 0x2C45);
+  d.fillCircle(x + 14, y + 12, 6, 0x2C45);
+  d.fillCircle(x + 10, y + 8, 6, 0x4DE8);
+  d.fillRect(x + 8, y + 5, 2, 2, 0xAF0C);
+}
+
+void drawPalm(TFT_eSPI& d, int x, int y) {
+  d.fillRect(x + 9, y + 7, 3, 12, 0x8AC4);
+  d.fillTriangle(x + 10, y + 7, x, y + 9, x + 3, y + 2, 0x2C45);
+  d.fillTriangle(x + 10, y + 7, x + 19, y + 9, x + 17, y + 2, 0x2C45);
+  d.fillTriangle(x + 10, y + 7, x + 5, y, x + 15, y, 0x4DE8);
+  d.fillCircle(x + 9, y + 8, 2, 0x6A64);
+  d.fillCircle(x + 13, y + 8, 2, 0x6A64);
+}
+
+// Foam along each side of a water tile that laps the island.
+void drawShore(TFT_eSPI& d, const RoomData& r, int tx, int ty, int x, int y) {
+  const auto land = [&r](int cx, int cy) {
+    return cx >= 0 && cx < COLS && cy >= 0 && cy < ROWS &&
+           r.tiles[cy * COLS + cx] != '~';
+  };
+  if (land(tx, ty - 1)) d.fillRect(x, y, TILE, 3, 0xBF3F);
+  if (land(tx, ty + 1)) d.fillRect(x, y + TILE - 3, TILE, 3, 0xBF3F);
+  if (land(tx - 1, ty)) d.fillRect(x, y, 3, TILE, 0xBF3F);
+  if (land(tx + 1, ty)) d.fillRect(x + TILE - 3, y, 3, TILE, 0xBF3F);
+}
+
 void drawTileAt(TFT_eSPI& d, const Game& g, const GameAssetImage* art,
                 uint8_t room, int tx, int ty, int x, int y) {
   const RoomData& r = ROOMS[room];
-  const Theme& th = r.area == 0 ? OUTSIDE[r.biome] : INSIDE[r.area - 1];
+  const bool isle = r.pickup == BOTTLE;
+  const Theme& th = isle          ? ISLE
+                    : r.area == 0 ? OUTSIDE[r.biome]
+                                  : INSIDE[r.area - 1];
   const char t = tileAt(g, room, tx, ty);
   const uint32_t seed = (tx * 73 + ty * 151 + room * 37) & 0xFF;
   d.fillRect(x, y, TILE, TILE, t == ':' ? th.path : th.ground);
@@ -1743,11 +1777,28 @@ void drawTileAt(TFT_eSPI& d, const Game& g, const GameAssetImage* art,
       d.fillRect(x, y, TILE, TILE, t == 'w' ? 0x4D7C : 0x22B6);
       d.drawFastHLine(x + 3 + (g.frame / 12 + tx) % 4, y + 6, 7, 0x9EDF);
       d.drawFastHLine(x + 8 - (g.frame / 12 + ty) % 4, y + 14, 7, 0x9EDF);
+      if (isle) drawShore(d, r, tx, ty, x, y);
       if (room != g.room || g.boxAt != ty * COLS + tx) break;
       d.fillRect(x + 1, y + 1, 18, 18, 0xC3A7);
       d.drawRect(x + 1, y + 1, 18, 18, 0x6A64);
       d.drawLine(x + 2, y + 2, x + 17, y + 17, 0x6A64);
       d.drawLine(x + 17, y + 2, x + 2, y + 17, 0x6A64);
+      break;
+    case 'r':  // grass, some of it in flower
+    case 'f':
+    case 'p':
+      d.fillRect(x, y, TILE, TILE, 0x6DC8);
+      for (int i = 0; i < 3; ++i) {
+        d.drawFastVLine(x + 3 + (seed + i * 7) % 14, y + 3 + i * 5, 4, 0x3CA5);
+      }
+      if (t == 'f') {
+        d.fillCircle(x + 6, y + 7, 2, TFT_WHITE);
+        d.fillCircle(x + 14, y + 13, 2, TFT_MAGENTA);
+      }
+      if (t == 'p') drawPalm(d, x, y);
+      break;
+    case 'm':
+      drawShrub(d, x, y);
       break;
     case ',':  // a tuft
       for (int i = 0; i < 3; ++i) {
@@ -2239,7 +2290,7 @@ void drawChart(TFT_eSPI& d, const Game& g, const GameAssetImage* art) {
         picture(d, art, P_INFINITY, LEFT_EDGE + r.gx * CELL + 12,
                 TOP + r.gy * CELL + 4, 9);
       }
-      if (h.area != 0) picture(d, art, P_INFINITY, 186, 28 + h.area * 18, 11);
+      if (h.area != 0) picture(d, art, P_INFINITY, 130, 28 + h.area * 18, 11);
     }
     label(d, "Little eggs: Infinity eggs", LEFT_EDGE + 50, TOP + 5 * CELL + 28,
           TFT_CYAN);

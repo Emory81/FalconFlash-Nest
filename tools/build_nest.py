@@ -37,7 +37,7 @@ DOOR = {
 RAT, FROG, FOX, GORILLA, THROWER, RACCOON = range(1, 7)
 BOSS = 10  # BOSS + roost number (1..9)
 (NOTHING, KEY, FEATHER, COINS, TOOL, EGG, POUCH, HOARD, COMPASS, TROVE,
- SATCHEL) = range(11)
+ SATCHEL, BOTTLE) = range(12)
 CAVE = 10  # the area all the caves are in
 WAND_ROOST = 6  # MagiCcoon's: taking its egg brings the wand
 
@@ -436,7 +436,63 @@ WARPS = [(((2, 2), 1), ((4, 1), 0)), (((1, 4), 2), ((4, 3), 1))]
 CAVES = [((1, 2), 2, 1, TROVE), ((5, 2), 0, 2, FEATHER),
          ((2, 1), 1, 2, SATCHEL)]
 # Screens whose bushes are only bushes.
-PLAIN_BUSHES = [(3, 4), (1, 1), (3, 3), (0, 3)]
+PLAIN_BUSHES = [(3, 4), (1, 1), (3, 3), (0, 3), (4, 4)]
+# The tunnel to the treasure island: screen and which bush.
+ISLAND = ((3, 4), 0)
+# Infinity eggs under the wand: screen, which bush, and whether the bush looks
+# odd. The others look like any bush; only where they are gives them away.
+BUSH_EGGS = [((2, 2), 0, False), ((3, 4), 2, False), ((0, 3), 1, False),
+             ((3, 3), 0, True), ((4, 4), 2, True), ((1, 1), 1, True)]
+# Infinity eggs in roost walls: roost, and whether the wall shows a crack.
+WALL_EGGS = [(1, True), (2, False), (4, True), (5, False), (8, False),
+             (9, False)]
+
+
+def island(rng):
+    """An island in a lake, with a bottle buried where the X is."""
+    r = Room(CAVE, (6, 1))
+    r.kind = "x"
+    r.tiles = [["#" if x in (0, W - 1) or y in (0, H - 1) else "~"
+                for x in range(W)] for y in range(H)]
+    for y in range(3, 8):
+        for x in range(4, 12):
+            r.tiles[y][x] = "."
+    for (x, y) in ((4, 3), (11, 3), (11, 7), (4, 7)):
+        r.tiles[y][x] = "~"
+    r.tiles[6][5] = "u"  # the way back
+    r.tiles[4][10] = "X"
+    r.pickup = BOTTLE
+    r.spot = (10, 4)
+    return r
+
+
+def hide_eggs(rooms, rng):
+    """Returns (room, x, y, in a bush) for every Infinity egg."""
+    eggs = []
+    for place, i, odd in BUSH_EGGS:
+        n = next(k for k, r in enumerate(rooms)
+                 if r.area == 0 and r.place == place)
+        x, y = BUSHES[i]
+        assert rooms[n].tiles[y][x] == "u"
+        if odd:
+            rooms[n].tiles[y][x] = "y"
+        eggs.append((n, x, y, 1))
+    for number, cracked in WALL_EGGS:
+        spots = []
+        for n, r in enumerate(rooms):
+            if r.area != number or r.kind in "SB":
+                continue
+            for y in range(2, H - 2):
+                for x in range(2, W - 2):
+                    if r.tiles[y][x] == "#" and any(
+                            r.tiles[y + dy][x + dx] == "."
+                            for dx, dy in STEP.values()):
+                        spots.append((n, x, y))
+        n, x, y = rng.choice(spots)
+        if cracked:
+            rooms[n].tiles[y][x] = "b"
+        eggs.append((n, x, y, 0))
+    return eggs
 
 
 def move_foes(room, used, rng):
@@ -488,6 +544,13 @@ def add_tunnels(rooms, rng):
         tunnels.append((len(WARPS) + n, index[(0, place)]) + BUSHES[i]
                        + (len(rooms), 0, 0))
         rooms += cave
+    # The island last, so that saved room numbers stay as they were.
+    place, i = ISLAND
+    bit = len(WARPS) + len(CAVES)
+    here, there = index[(0, place)], len(rooms)
+    rooms.append(island(rng))
+    tunnels.append((bit, here) + BUSHES[i] + (there, 6, 6))
+    tunnels.append((bit, there, 5, 6, here) + BUSHES[i])
     return tunnels
 
 
@@ -533,7 +596,7 @@ def add_secret_room(rooms, number, at, to, wall, rng):
     rooms.append(r)  # at the end, so saved room numbers stay as they were
 
 
-def check(rooms, tunnels, extras):
+def check(rooms, tunnels, eggs_hidden, extras):
     """Play the quest through by flood fill, gathering tools and keys. With
     extras, the falcon also has bombs, the box and the wand."""
     # Whoever walks in must not land in something solid.
@@ -542,7 +605,7 @@ def check(rooms, tunnels, extras):
             dx, dy = STEP[side]
             for (x, y) in DOOR[side]:
                 t = r.tiles[y - dy][x - dx]
-                assert t not in "#~+xbsu", (r.area, r.place, side, t)
+                assert t not in "#~+xbsuy", (r.area, r.place, side, t)
     index = {(r.area, r.place): i for i, r in enumerate(rooms)}
     home = index[(0, START)]
     tools = set()  # tool numbers
@@ -579,9 +642,11 @@ def check(rooms, tunnels, extras):
                     t = r.tiles[ny][nx]
                     if t == "u" and extras and wand and (i, nx, ny) in ends:
                         _, _, _, _, to, tx, ty = ends[(i, nx, ny)]
-                        stack.append((to, 7, 8) if rooms[to].area == CAVE
-                                     else (to, tx + 1, ty))
-                    if t in "#+xu" or (t in "bs" and not extras):
+                        if rooms[to].area == CAVE:
+                            stack.append((to, tx, ty) if tx else (to, 7, 8))
+                        else:
+                            stack.append((to, tx + 1, ty))
+                    if t in "#+xuy" or (t in "bs" and not extras):
                         continue
                     # The box carries the falcon over one tile of water.
                     if t == "~" and (not extras or r.tiles[y][x] == "~"):
@@ -617,6 +682,10 @@ def check(rooms, tunnels, extras):
                     stack.append((j, ax, ay))
         if not changed:
             break
+    if extras:  # every Infinity egg can be stood beside
+        for n, x, y, _ in eggs_hidden:
+            assert any((n, x + dx, y + dy) in seen for dx, dy in STEP.values()), \
+                ("egg out of reach", rooms[n].area, rooms[n].place, x, y)
     missing = [(r.area, r.place) for i, r in enumerate(rooms)
                if not any(s[0] == i for s in seen)]
     lost = [(r.area, r.place, r.pickup) for i, r in enumerate(rooms)
@@ -640,7 +709,7 @@ def side_at(x, y):
     return N if y == 0 else S if y == H - 1 else WEST if x == 0 else E
 
 
-def emit(rooms, tunnels):
+def emit(rooms, tunnels, eggs):
     out = ["// Made by tools/build_nest.py. Do not edit by hand.", "#pragma once",
            "", "#include <stdint.h>", "", "namespace nest {", "",
            "struct FoeSpawn {", "  uint8_t kind, x, y;", "};", "",
@@ -665,6 +734,13 @@ def emit(rooms, tunnels):
             "};", "constexpr Tunnel TUNNELS[] = {"]
     out += ["    {%d, %d, %d, %d, %d, %d, %d}," % t for t in tunnels]
     out += ["};", "constexpr uint8_t CAVE_AREA = %d;" % CAVE, ""]
+
+    out += ["// An Infinity egg: in a bush, or else in a wall.",
+            "struct Hidden {", "  uint8_t room, x, y, bush;", "};",
+            "constexpr Hidden HIDDEN[] = {"]
+    out += ["    {%d, %d, %d, %d}," % e for e in eggs]
+    out += ["};", ""]
+    assert len(eggs) <= 16
 
     def strings(name, values):
         out.append("constexpr const char* %s[] = {" % name)
@@ -696,9 +772,10 @@ def main():
     for number, at, to, wall in SECRET_ROOMS:
         add_secret_room(rooms, number, at, to, wall, rng)
     tunnels = add_tunnels(rooms, random.Random(88))
-    check(rooms, tunnels, False)
-    check(rooms, tunnels, True)
-    emit(rooms, tunnels)
+    eggs = hide_eggs(rooms, random.Random(99))
+    check(rooms, tunnels, eggs, False)
+    check(rooms, tunnels, eggs, True)
+    emit(rooms, tunnels, eggs)
     print("%d rooms, quest can be finished" % len(rooms))
 
 

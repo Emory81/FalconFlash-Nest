@@ -25,6 +25,7 @@
 //   With the box, walk into pond water to cross one tile of it.
 //   Walk into a frog trader to shop: 3 up, 2 down, 4 buy, 1 leave.
 //   Walk into the elder for the world compass.
+//   On the title, 2 changes between the two save files.
 //   Hold a button for 3 seconds without moving to exit.
 // The world is built by tools/build_nest.py.
 namespace {
@@ -64,18 +65,21 @@ enum Kind : uint8_t {
 };
 enum Pickup : uint8_t {
   NOTHING, KEY, FEATHER, COINS, TOOL, EGG, POUCH, HOARD, COMPASS, TROVE,
-  SATCHEL
+  SATCHEL, BOTTLE
 };
 // Tool n comes from roost n.
 enum Tool : uint8_t {
   BALL = 1, BEAN, DIVE, WATCH, BEAK, LANTERN, CLOAK, STORM
 };
-enum ShotType : uint8_t { ROCK, BLAST, BALL_SHOT, GUST };
+enum ShotType : uint8_t { ROCK, BLAST, BALL_SHOT, GUST, SPELL };
 enum class Mode : uint8_t { Title, Play, Slide, Fallen, Won, Shop, Chart };
 
 // Things owned that are not roost tools.
 constexpr uint8_t GEAR_BOX = 1, GEAR_MAP = 2, GEAR_FEATHER = 4;
 constexpr uint8_t GEAR_WAND = 8, GEAR_CHART = 16;  // chart: the world compass
+constexpr uint8_t GEAR_BOTTLE = 32, GEAR_EGG_MAP = 64;  // found; read out
+constexpr uint8_t STUCK_FRAMES = 40;  // how long a raccoon's spell holds
+constexpr uint8_t PRIZE_FRAMES = 40;  // an Infinity egg floating up
 constexpr uint8_t ROOSTS = 9;
 constexpr uint8_t WAND_ROOST = 6;  // MagiCcoon's: its egg brings the wand
 constexpr uint8_t MAX_BOMBS = 20;
@@ -104,13 +108,13 @@ enum Picture : uint8_t {
   P_WALK0, P_WALK2, P_WALK4, P_WALK6, P_RAT, P_FROG, P_FROG_PUFFED,
   P_FROG_LEAP, P_FOX, P_FOX_POUNCE, P_GORILLA, P_RED_GORILLA, P_MAGE,
   P_OWL_UP, P_OWL_DOWN, P_BALL, P_BEAN, P_EGG, P_WATCH, P_KEY, P_LOCK,
-  P_COIN, PICTURES
+  P_COIN, P_INFINITY, PICTURES
 };
 constexpr const char* PICTURE_FILES[PICTURES] = {
     "walk0", "walk2", "walk4", "walk6", "rat", "frog", "frog_puffed",
     "frog_leaping", "fox", "fox_pounce", "gorilla", "red_gorilla", "mage",
     "cosmic_owl_up", "cosmic_owl_down", "tennis_ball", "bean", "gold_egg",
-    "pocket_watch", "key", "lock", "coin"};
+    "pocket_watch", "key", "lock", "coin", "infinity_egg"};
 
 // ---- Music ------------------------------------------------------------------
 // Original tunes, stepped once a frame so the game never stops to play them.
@@ -226,7 +230,7 @@ class Music {
 
 // ---- State ------------------------------------------------------------------
 constexpr uint32_t SAVE_MAGIC = 0x4E455354;  // "NEST"
-constexpr uint8_t SAVE_VERSION = 3;
+constexpr uint8_t SAVE_VERSION = 4;
 constexpr uint16_t FLAG_ROOMS = 144;  // room for more than there are
 static_assert(ROOM_COUNT <= FLAG_ROOMS, "grow FLAG_ROOMS");
 
@@ -248,9 +252,16 @@ struct Save {
   uint8_t blasted[FLAG_ROOMS / 8];  // the room's inner wall is blown open
   // Added in version 3, in what was padding at the end of version 2.
   uint8_t tunnels;  // a bit for each tunnel the wand has opened
+  // Added in version 4.
+  uint16_t eggsFound;  // a bit for each Infinity egg
 };
 // A version 1 save ends after `visited`, padded to four bytes.
 constexpr size_t SAVE_V1_SIZE = (offsetof(Save, bombs) + 3) / 4 * 4;
+// Versions 2 and 3 end before `eggsFound`.
+constexpr size_t SAVE_V3_SIZE = offsetof(Save, eggsFound);
+static_assert(SAVE_V3_SIZE == 152, "old saves would no longer load");
+constexpr uint8_t FILES = 2;
+constexpr const char* FILE_KEYS[FILES] = {"save", "save2"};
 
 bool getBit(const uint8_t* bits, uint16_t i) { return bits[i / 8] >> (i % 8) & 1; }
 void setBit(uint8_t* bits, uint16_t i) { bits[i / 8] |= 1 << (i % 8); }
@@ -309,6 +320,10 @@ struct Game {
   uint8_t flashBang = 0;
   uint8_t pick = 0;          // the ware chosen in the shop
   bool waitRelease = false;  // out of the shop: ignore the button still held
+  uint8_t slot = 0;          // which save file
+  uint8_t stuck = 0;         // frames a spell still holds the falcon
+  uint8_t prize = 0;         // frames an Infinity egg is still shown
+  float prizeX = 0, prizeY = 0;
 };
 
 const RoomData& roomOf(const Game& g) { return ROOMS[g.room]; }
@@ -364,11 +379,31 @@ uint8_t keysIn(const Game& g, uint8_t area) {
   return isRoost(area) ? g.save.keys[area] : 0;
 }
 
+uint8_t infinityCount(const Game& g) {
+  uint8_t n = 0;
+  for (size_t i = 0; i < sizeof(nest::HIDDEN) / sizeof(nest::HIDDEN[0]); ++i) {
+    n += g.save.eggsFound >> i & 1;
+  }
+  return n;
+}
+
+// The unfound Infinity egg at this tile of the room, or -1.
+int hiddenAt(const Game& g, uint8_t room, int tx, int ty, bool bush) {
+  for (size_t i = 0; i < sizeof(nest::HIDDEN) / sizeof(nest::HIDDEN[0]); ++i) {
+    const nest::Hidden& h = nest::HIDDEN[i];
+    if (h.room == room && h.x == tx && h.y == ty && (h.bush != 0) == bush &&
+        !(g.save.eggsFound >> i & 1)) {
+      return i;
+    }
+  }
+  return -1;
+}
+
 // ---- Saving -----------------------------------------------------------------
 void writeSave(Game& g) {
   Preferences preferences;
   preferences.begin("nestquest", false);
-  preferences.putBytes("save", &g.save, sizeof(g.save));
+  preferences.putBytes(FILE_KEYS[g.slot], &g.save, sizeof(g.save));
   preferences.end();
   g.hasSave = true;
 }
@@ -385,18 +420,22 @@ void readSave(Game& g) {
   Preferences preferences;
   preferences.begin("nestquest", true);
   memset(&g.save, 0, sizeof(g.save));
-  const size_t got = preferences.getBytes("save", &g.save, sizeof(g.save));
+  const size_t got =
+      preferences.getBytes(FILE_KEYS[g.slot], &g.save, sizeof(g.save));
   preferences.end();
-  const bool old = got == SAVE_V1_SIZE && g.save.version == 1;
-  // Version 2 is the same size as version 3.
-  g.hasSave = (old || (got == sizeof(g.save) && (g.save.version == 2 ||
-                                                 g.save.version == 3))) &&
+  const uint8_t version = g.save.version;
+  const bool old = got == SAVE_V1_SIZE && version == 1;
+  const bool middle =
+      got == SAVE_V3_SIZE && (version == 2 || version == 3);
+  g.hasSave = (old || middle ||
+               (got == sizeof(g.save) && version == SAVE_VERSION)) &&
               g.save.magic == SAVE_MAGIC && g.save.room < ROOM_COUNT;
   if (!g.hasSave) {
     newSave(g.save);
     return;
   }
   if (g.save.version < 3) g.save.tunnels = 0;
+  if (g.save.version < 4) g.save.eggsFound = 0;
   if (old) {
     g.save.bombs = 0;
     g.save.gear = 0;
@@ -438,6 +477,15 @@ bool onEdge(int tx, int ty) {
 // and a bush with its tunnel open is 'U'.
 char tileAt(const Game& g, uint8_t room, int tx, int ty) {
   const char t = ROOMS[room].tiles[ty * COLS + tx];
+  // A wall that gave up its Infinity egg is gone.
+  for (size_t i = 0; i < sizeof(nest::HIDDEN) / sizeof(nest::HIDDEN[0]); ++i) {
+    const nest::Hidden& h = nest::HIDDEN[i];
+    if (!h.bush && h.room == room && h.x == tx && h.y == ty &&
+        (g.save.eggsFound >> i & 1)) {
+      return '.';
+    }
+  }
+  if (t == 'X') return getBit(g.save.blasted, room) ? '.' : 'X';
   if (t == 'u') {
     const nest::Tunnel* way = tunnelAt(room, tx, ty);
     return way != nullptr && (g.save.tunnels >> way->bit & 1) ? 'U' : 'u';
@@ -459,7 +507,7 @@ char tileAt(const Game& g, uint8_t room, int tx, int ty) {
 bool blocksFalcon(const Game& g, char t) {
   if (t == 'h') return !has(g, CLOAK);
   if (t == 'D') return foesAlive(g);
-  return strchr("#+xwcgvLObsu", t) != nullptr;
+  return strchr("#+xwcgvLObsuy", t) != nullptr;
 }
 
 bool blocksFoe(char t) { return strchr(".,:=", t) == nullptr; }
@@ -671,7 +719,7 @@ void think(Game& g, Foe& f) {
       } else if (due) {
         f.state = 0;
         f.timer = 45;
-        volley(g, f, BLAST, 1, 1, 3.0f);
+        volley(g, f, SPELL, 1, 1, 3.0f);
       }
       break;
     case RAT_KING:
@@ -709,7 +757,7 @@ void think(Game& g, Foe& f) {
       } else if (due) {
         f.state = 0;
         f.timer = 50;
-        volley(g, f, BLAST, 3 + (f.hp < 15) * 2, 0.4f, 2.8f);
+        volley(g, f, SPELL, 3 + (f.hp < 15) * 2, 0.4f, 2.8f);
       }
       break;
     case COSMIC_OWL:
@@ -766,6 +814,8 @@ void enterRoom(Game& g, uint8_t room, float x, float y, Music& music) {
   g.calm = 24;
   g.freeze = 0;
   g.boxAt = -1;
+  g.stuck = 0;
+  g.prize = 0;
   g.fuse = 0;
   g.flashBang = 0;
   memset(g.foes, 0, sizeof(g.foes));
@@ -930,6 +980,8 @@ uint8_t pickupHere(const Game& g) {
   const RoomData& r = roomOf(g);
   if (r.pickup == NOTHING) return NOTHING;
   if (getBit(g.save.taken, g.room)) return NOTHING;
+  // The bottle is buried until the X is bombed.
+  if (r.pickup == BOTTLE && !getBit(g.save.blasted, g.room)) return NOTHING;
   if (r.pickup == EGG && foesAlive(g)) return NOTHING;
   return r.pickup;
 }
@@ -978,6 +1030,11 @@ void collect(Game& g, Music& music) {
       } else {
         say(g, "A golden egg! Back to the sky.", 100);
       }
+      break;
+    case BOTTLE:
+      g.save.gear |= GEAR_BOTTLE;
+      say(g, "A map in a bottle! Show the elder.", 100);
+      music.play(ITEM_JINGLE);
       break;
     case COMPASS:
       say(g, "A compass! It marks the boss.", 90);
@@ -1039,7 +1096,7 @@ void touchGates(Game& g, Music& music) {
     const int py = static_cast<int>(floorf(ay / TILE));
     if (px < 0 || px >= COLS || py < 0 || py >= ROWS) continue;
     const char found = tileAt(g, g.room, px, py);
-    if (strchr("LvOwcghDbu", found) == nullptr) continue;
+    if (strchr("LvOwcghDbuy", found) == nullptr) continue;
     tx = px;
     ty = py;
     t = found;
@@ -1063,6 +1120,7 @@ void touchGates(Game& g, Music& music) {
     if (t == 'c') say(g, "The stone is cracked.", 30);
     if (t == 'b') say(g, "A cracked wall. A bomb, maybe?", 40);
     if (t == 'u') say(g, "A bush. It rustles...", 30);
+    if (t == 'y') say(g, "An odd-looking bush...", 30);
     if (t == 'v') say(g, "Shadow vines bar the way.", 40);
     if (t == 'h' && !has(g, CLOAK)) say(g, "Too thorny to pass.", 40);
     if (t == 'O') {
@@ -1148,6 +1206,19 @@ bool bumpsNeighbor(const Game& g, uint8_t dir) {
 }
 
 // ---- Tools ------------------------------------------------------------------
+void findEgg(Game& g, int which, Music& music) {
+  g.save.eggsFound |= 1 << which;
+  const nest::Hidden& h = nest::HIDDEN[which];
+  g.prize = PRIZE_FRAMES;
+  g.prizeX = h.x * TILE + 10;
+  g.prizeY = h.y * TILE + 10;
+  char line[48];
+  snprintf(line, sizeof(line), "An Infinity egg! %u found.", infinityCount(g));
+  say(g, line, 90);
+  music.play(EGG_JINGLE);
+  writeSave(g);
+}
+
 // Wave the wand at a bush right in front; one of a few hides a tunnel.
 bool waveWand(Game& g, Music& music) {
   if (!(g.save.gear & GEAR_WAND)) return false;
@@ -1157,7 +1228,13 @@ bool waveWand(Game& g, Music& music) {
     const int tx = static_cast<int>(floorf(ax / TILE));
     const int ty = static_cast<int>(floorf(ay / TILE));
     if (tx < 0 || tx >= COLS || ty < 0 || ty >= ROWS) continue;
-    if (tileAt(g, g.room, tx, ty) != 'u') continue;
+    const char bush = tileAt(g, g.room, tx, ty);
+    if (bush != 'u' && bush != 'y') continue;
+    const int egg = hiddenAt(g, g.room, tx, ty, true);
+    if (egg >= 0) {
+      findEgg(g, egg, music);
+      return true;
+    }
     const nest::Tunnel* way = tunnelAt(g.room, tx, ty);
     if (way == nullptr) {
       say(g, "Just a bush.", 30);
@@ -1180,7 +1257,10 @@ void takeTunnel(Game& g, Music& music) {
   const nest::Tunnel* way = tunnelAt(g.room, tx, ty);
   if (way == nullptr) return;
   g.waitRelease = true;
-  if (ROOMS[way->to].area == nest::CAVE_AREA) {
+  if (ROOMS[way->to].area == nest::CAVE_AREA && way->toX != 0) {  // the island
+    enterRoom(g, way->to, way->toX * TILE + 10, way->toY * TILE + 10, music);
+    g.dir = RIGHT;
+  } else if (ROOMS[way->to].area == nest::CAVE_AREA) {
     enterRoom(g, way->to, 8 * TILE, 8 * TILE + 8, music);
     g.dir = UP;
   } else {  // out beside the bush at the far end
@@ -1195,6 +1275,17 @@ void takeTunnel(Game& g, Music& music) {
 // Set a bomb if there is a wall of any kind right in front.
 bool setBomb(Game& g, Music& music) {
   if (g.save.bombs == 0 || g.fuse > 0) return false;
+  // Standing on the X, or facing it, digs there.
+  if (tileUnder(g, g.x, g.y) == 'X' ||
+      tileUnder(g, g.x + DX[g.dir] * (HALF + 4),
+                g.y + DY[g.dir] * (HALF + 4)) == 'X') {
+    --g.save.bombs;
+    g.fuse = FUSE;
+    g.bombX = g.x;
+    g.bombY = g.y;
+    music.blip(990, 3);
+    return true;
+  }
   for (const int shoulder : {0, -1, 1}) {
     const float ax = g.x + DX[g.dir] * (HALF + 4) - DY[g.dir] * shoulder * HALF;
     const float ay = g.y + DY[g.dir] * (HALF + 4) + DX[g.dir] * shoulder * HALF;
@@ -1220,7 +1311,7 @@ void explode(Game& g, Music& music) {
   for (int ty = 0; ty < ROWS; ++ty) {
     for (int tx = 0; tx < COLS; ++tx) {
       const char t = tileAt(g, g.room, tx, ty);
-      if ((t != 'b' && t != 's') ||
+      if ((t != 'b' && t != 's' && t != 'X') ||
           fabsf(tx * TILE + 10 - g.bombX) > BLAST_REACH ||
           fabsf(ty * TILE + 10 - g.bombY) > BLAST_REACH) {
         continue;
@@ -1231,6 +1322,15 @@ void explode(Game& g, Music& music) {
         continue;
       }
       setBit(g.save.opened, g.room * 4 + sideOfTile(tx, ty));
+    }
+  }
+  int egg = -1;
+  for (size_t i = 0; i < sizeof(nest::HIDDEN) / sizeof(nest::HIDDEN[0]); ++i) {
+    const nest::Hidden& h = nest::HIDDEN[i];
+    if (!h.bush && h.room == g.room && !(g.save.eggsFound >> i & 1) &&
+        fabsf(h.x * TILE + 10 - g.bombX) <= BLAST_REACH &&
+        fabsf(h.y * TILE + 10 - g.bombY) <= BLAST_REACH) {
+      egg = i;
     }
   }
   for (Foe& f : g.foes) {
@@ -1248,6 +1348,7 @@ void explode(Game& g, Music& music) {
     say(g, "A way opens!", 45);
     music.play(ITEM_JINGLE);
   }
+  if (egg >= 0) findEgg(g, egg, music);
   writeSave(g);
 }
 
@@ -1363,7 +1464,7 @@ void stepShots(Game& g, Music& music) {
           d.y = g.y;
         }
       }
-      if (strchr("#+xbsu", t) != nullptr) {
+      if (strchr("#+xbsuy", t) != nullptr) {
         if (s.type == GUST) {
           s.live = false;
         } else {
@@ -1376,7 +1477,16 @@ void stepShots(Game& g, Music& music) {
       s.live = false;
     } else if (fabsf(s.x - g.x) < 8 && fabsf(s.y - g.y) < 8) {
       s.live = false;
-      hurtFalcon(g, music, roomOf(g).area >= 7 ? 2 : 1);
+      const bool open = g.hurt == 0;
+      hurtFalcon(g, music,
+                 s.type == ROCK || roomOf(g).area >= 7 ? 2 : 1);
+      // A magic raccoon's spell may also hold the falcon fast.
+      if (s.type == SPELL && open && g.mode == Mode::Play &&
+          esp_random() % 3 == 0) {
+        g.stuck = STUCK_FRAMES;
+        say(g, "Frozen!", STUCK_FRAMES);
+        music.blip(1800, 8);
+      }
     }
   }
 }
@@ -1409,7 +1519,10 @@ void stepFoes(Game& g, Music& music) {
     think(g, f);
     moveFoe(g, f);
     if (fabsf(f.x - g.x) < r + HALF - 2 && fabsf(f.y - g.y) < r + HALF - 2) {
-      hurtFalcon(g, music, isBoss(f.kind) || roomOf(g).area >= 5 ? 2 : 1);
+      uint8_t harm = isBoss(f.kind) || roomOf(g).area >= 5 ? 2 : 1;
+      // Gorillas and pouncing foxes hit hardest.
+      if (f.kind == GORILLA || (f.kind == FOX && f.state == 1)) harm = 3;
+      hurtFalcon(g, music, harm);
     }
   }
 }
@@ -1425,7 +1538,12 @@ void stepPlay(Game& g, Button held, bool tool, Music& music) {
   g.moving = false;
   if (g.flashBang > 0) --g.flashBang;
   if (held == Button::None) g.waitRelease = false;
-  if (held != Button::None && !g.waitRelease) {
+  if (g.prize > 0) --g.prize;
+  if (g.stuck > 0) {
+    --g.stuck;
+    tool = false;
+  }
+  if (held != Button::None && !g.waitRelease && g.stuck == 0) {
     const uint8_t dir = held == Button::Button1   ? LEFT
                         : held == Button::Button2 ? DOWN
                         : held == Button::Button3 ? UP
@@ -1436,10 +1554,14 @@ void stepPlay(Game& g, Button held, bool tool, Music& music) {
       g.pick = 0;
       g.messageTime = 0;
       g.titleTime = 0;
-      if (g.mode == Mode::Chart && !(g.save.gear & GEAR_CHART)) {
-        g.save.gear |= GEAR_CHART;
-        music.play(ITEM_JINGLE);
-        writeSave(g);
+      if (g.mode == Mode::Chart) {
+        uint8_t gear = g.save.gear | GEAR_CHART;
+        if (gear & GEAR_BOTTLE) gear |= GEAR_EGG_MAP;
+        if (gear != g.save.gear) {
+          g.save.gear = gear;
+          music.play(ITEM_JINGLE);
+          writeSave(g);
+        }
       }
       return;
     }
@@ -1607,6 +1729,18 @@ void drawTileAt(TFT_eSPI& d, const Game& g, const GameAssetImage* art,
     case 'u':
     case 'U':
       drawBush(d, x, y, t == 'U');
+      break;
+    case 'y':  // the odd bush: purple flowers
+      drawBush(d, x, y, false);
+      d.fillCircle(x + 5, y + 8, 2, TFT_MAGENTA);
+      d.fillCircle(x + 12, y + 4, 2, TFT_MAGENTA);
+      d.fillCircle(x + 15, y + 12, 2, TFT_MAGENTA);
+      break;
+    case 'X':  // marks the spot
+      for (int i = -1; i <= 1; ++i) {
+        d.drawLine(x + 3 + i, y + 3, x + 16 + i, y + 16, TFT_RED);
+        d.drawLine(x + 16 + i, y + 3, x + 3 + i, y + 16, TFT_RED);
+      }
       break;
     case '~':
     case 'w':
@@ -1924,6 +2058,12 @@ void drawPlay(TFT_eSPI& d, const Game& g, const GameAssetImage* art) {
       case EGG: picture(d, art, P_EGG, x, y, 18); break;
       case FEATHER: drawFeather(d, x - 3, y - 4, 2); break;
       case POUCH: drawBomb(d, x, y, false); break;
+      case BOTTLE:
+        d.fillRect(x - 2, y - 8, 4, 5, 0x9E7F);
+        d.fillRect(x - 2, y - 10, 4, 2, 0x6A64);
+        d.fillRoundRect(x - 5, y - 4, 10, 12, 3, 0x9E7F);
+        d.fillRect(x - 3, y - 1, 6, 6, 0xF7BB);
+        break;
       case COMPASS: drawCompass(d, x, y, 8, TFT_RED); break;
       case TROVE:  // a chest
         d.fillRect(x - 8, y - 4, 16, 11, 0xA3C6);
@@ -1973,6 +2113,17 @@ void drawPlay(TFT_eSPI& d, const Game& g, const GameAssetImage* art) {
     if (f.kind != 0) drawFoe(d, g, art, f);
   }
   drawFalcon(d, g, art, static_cast<int>(g.x), static_cast<int>(g.y) + HUD);
+  if (g.stuck > 0) {  // held in ice
+    const int x = static_cast<int>(g.x), y = static_cast<int>(g.y) + HUD;
+    d.drawRoundRect(x - 13, y - 17, 26, 28, 4, TFT_CYAN);
+    d.drawLine(x - 9, y - 13, x - 3, y - 15, TFT_WHITE);
+    d.drawLine(x + 8, y + 2, x + 10, y + 7, TFT_WHITE);
+  }
+  if (g.prize > 0) {
+    picture(d, art, P_INFINITY, static_cast<int>(g.prizeX),
+            static_cast<int>(g.prizeY) + HUD - (PRIZE_FRAMES - g.prize) / 2,
+            18);
+  }
   if (g.flashBang > 0) {
     const int x = static_cast<int>(g.bombX), y = static_cast<int>(g.bombY) + HUD;
     const int reach = (8 - g.flashBang) * 5;
@@ -1987,6 +2138,9 @@ void drawPlay(TFT_eSPI& d, const Game& g, const GameAssetImage* art) {
     } else if (s.type == GUST) {
       d.drawCircle(x, y, 7, TFT_CYAN);
       d.drawCircle(x, y, 4, TFT_WHITE);
+    } else if (s.type == SPELL) {
+      d.fillCircle(x, y, 4, TFT_CYAN);
+      d.drawCircle(x, y, 5, TFT_MAGENTA);
     } else if (s.type == ROCK) {
       d.fillCircle(x, y, 4, 0x8C51);
       d.drawCircle(x, y, 4, TFT_BLACK);
@@ -2074,9 +2228,31 @@ void drawChart(TFT_eSPI& d, const Game& g, const GameAssetImage* art) {
     }
     if (i == g.room) d.drawRect(x - 1, y - 1, CELL, CELL, TFT_YELLOW);
   }
+  if (g.save.gear & GEAR_EGG_MAP) {  // where Infinity eggs still hide
+    for (size_t i = 0; i < sizeof(nest::HIDDEN) / sizeof(nest::HIDDEN[0]);
+         ++i) {
+      if (g.save.eggsFound >> i & 1) continue;
+      const RoomData& h = ROOMS[nest::HIDDEN[i].room];
+      for (uint16_t k = 0; k < ROOM_COUNT; ++k) {
+        const RoomData& r = ROOMS[k];
+        // An egg in a roost is shown on the screen with its door.
+        if (r.area != 0 ||
+            (h.area == 0 ? k != nest::HIDDEN[i].room : r.entrance != h.area)) {
+          continue;
+        }
+        picture(d, art, P_INFINITY, LEFT_EDGE + r.gx * CELL + 12,
+                TOP + r.gy * CELL + 4, 9);
+      }
+      if (h.area != 0) picture(d, art, P_INFINITY, 186, 28 + h.area * 18, 11);
+    }
+    label(d, "Little eggs: Infinity eggs", LEFT_EDGE + 50, TOP + 5 * CELL + 28,
+          TFT_CYAN);
+  }
   snprintf(line, sizeof(line), "%u of 8 eggs home",
            min<uint8_t>(eggCount(g), 8));
   label(d, line, LEFT_EDGE + 50, TOP + 5 * CELL + 14, TFT_WHITE);
+  snprintf(line, sizeof(line), "Infinity eggs found: %u", infinityCount(g));
+  label(d, line, 100, H - 34, TFT_CYAN);
   label(d, "Any button to close", W / 2, H - 20, TFT_LIGHTGREY);
 }
 
@@ -2104,8 +2280,17 @@ void drawTitle(TFT_eSPI& d, const Game& g, const GameAssetImage* art) {
   label(d, "Face a foe to peck it", W / 2, 96, TFT_LIGHTGREY);
   label(d, "Double-tap to use a tool", W / 2, 108, TFT_LIGHTGREY);
   label(d, "Hold still 3s to exit", W / 2, 120, TFT_LIGHTGREY);
-  label(d, g.hasSave ? "3: continue" : "3: begin", W / 2, 214, TFT_WHITE, 2);
-  if (g.hasSave) label(d, "Hold 1: new game", W / 2, 231, TFT_LIGHTGREY);
+  char line[48];
+  if (g.hasSave) {
+    snprintf(line, sizeof(line), "File %u: %u eggs, %u Infinity", g.slot + 1,
+             min<uint8_t>(eggCount(g), 8), infinityCount(g));
+  } else {
+    snprintf(line, sizeof(line), "File %u: empty", g.slot + 1);
+  }
+  label(d, line, W / 2, 138, TFT_CYAN);
+  label(d, g.hasSave ? "3: continue" : "3: begin", W / 2, 210, TFT_WHITE, 2);
+  label(d, g.hasSave ? "2: other file   Hold 1: new game" : "2: other file",
+        W / 2, 231, TFT_LIGHTGREY);
 }
 
 void drawScene(TFT_eSPI& d, const Game& g, const GameAssetImage* art,
@@ -2184,6 +2369,12 @@ void runNestQuest(TFT_eSPI& display) {
 
   const std::unique_ptr<Game> game(new Game);
   Game& g = *game;
+  {
+    Preferences preferences;
+    preferences.begin("nestquest", true);
+    g.slot = preferences.getUChar("slot", 0) % FILES;
+    preferences.end();
+  }
   readSave(g);
   g.room = g.save.room;
   Music music;
@@ -2224,6 +2415,15 @@ void runNestQuest(TFT_eSPI& display) {
       case Mode::Title:
         if (pressed == Button::Button3) {
           startPlaying(g, music);
+        } else if (pressed == Button::Button2) {
+          g.slot = (g.slot + 1) % FILES;
+          Preferences preferences;
+          preferences.begin("nestquest", false);
+          preferences.putUChar("slot", g.slot);
+          preferences.end();
+          readSave(g);
+          g.room = g.save.room;
+          music.blip(600);
         } else if (g.hasSave && held == Button::Button1) {
           if (titleDown != held) {
             titleDown = held;
@@ -2263,7 +2463,8 @@ void runNestQuest(TFT_eSPI& display) {
     }
 
     // Holding a button while something happens is just playing.
-    const bool still = held != Button::None && g.room == wasRoom &&
+    const bool still = held != Button::None && g.stuck == 0 &&
+                       g.room == wasRoom &&
                        fabsf(g.x - wasX) < 0.1f && fabsf(g.y - wasY) < 0.1f;
     // On the title, button 1 held starts over instead.
     if (still && !(g.mode == Mode::Title && held == Button::Button1)) {

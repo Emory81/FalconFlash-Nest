@@ -387,11 +387,14 @@ uint8_t infinityCount(const Game& g) {
   return n;
 }
 
-// The unfound Infinity egg at this tile of the room, or -1.
-int hiddenAt(const Game& g, uint8_t room, int tx, int ty, bool bush) {
+// What an Infinity egg hides in (Hidden::kind in nest_data.h).
+constexpr uint8_t IN_WALL = 0, IN_BUSH = 1;
+
+// The unfound Infinity egg the wand can draw out of this tile, or -1.
+int wandEggAt(const Game& g, uint8_t room, int tx, int ty) {
   for (size_t i = 0; i < sizeof(nest::HIDDEN) / sizeof(nest::HIDDEN[0]); ++i) {
     const nest::Hidden& h = nest::HIDDEN[i];
-    if (h.room == room && h.x == tx && h.y == ty && (h.bush != 0) == bush &&
+    if (h.room == room && h.x == tx && h.y == ty && h.kind != IN_WALL &&
         !(g.save.eggsFound >> i & 1)) {
       return i;
     }
@@ -477,10 +480,10 @@ bool onEdge(int tx, int ty) {
 // and a bush with its tunnel open is 'U'.
 char tileAt(const Game& g, uint8_t room, int tx, int ty) {
   const char t = ROOMS[room].tiles[ty * COLS + tx];
-  // A wall that gave up its Infinity egg is gone.
+  // A wall, tree or rock that gave up its Infinity egg is gone.
   for (size_t i = 0; i < sizeof(nest::HIDDEN) / sizeof(nest::HIDDEN[0]); ++i) {
     const nest::Hidden& h = nest::HIDDEN[i];
-    if (!h.bush && h.room == room && h.x == tx && h.y == ty &&
+    if (h.kind != IN_BUSH && h.room == room && h.x == tx && h.y == ty &&
         (g.save.eggsFound >> i & 1)) {
       return '.';
     }
@@ -507,7 +510,7 @@ char tileAt(const Game& g, uint8_t room, int tx, int ty) {
 bool blocksFalcon(const Game& g, char t) {
   if (t == 'h') return !has(g, CLOAK);
   if (t == 'D') return foesAlive(g);
-  return strchr("#+xwcgvLObsuy", t) != nullptr;
+  return strchr("#+xwcgvLObsu", t) != nullptr;
 }
 
 bool blocksFoe(char t) { return strchr(".,:=", t) == nullptr; }
@@ -1096,7 +1099,7 @@ void touchGates(Game& g, Music& music) {
     const int py = static_cast<int>(floorf(ay / TILE));
     if (px < 0 || px >= COLS || py < 0 || py >= ROWS) continue;
     const char found = tileAt(g, g.room, px, py);
-    if (strchr("LvOwcghDbuy", found) == nullptr) continue;
+    if (strchr("LvOwcghDbu", found) == nullptr) continue;
     tx = px;
     ty = py;
     t = found;
@@ -1120,7 +1123,6 @@ void touchGates(Game& g, Music& music) {
     if (t == 'c') say(g, "The stone is cracked.", 30);
     if (t == 'b') say(g, "A cracked wall. A bomb, maybe?", 40);
     if (t == 'u') say(g, "A bush. It rustles...", 30);
-    if (t == 'y') say(g, "An odd-looking bush...", 30);
     if (t == 'v') say(g, "Shadow vines bar the way.", 40);
     if (t == 'h' && !has(g, CLOAK)) say(g, "Too thorny to pass.", 40);
     if (t == 'O') {
@@ -1228,13 +1230,12 @@ bool waveWand(Game& g, Music& music) {
     const int tx = static_cast<int>(floorf(ax / TILE));
     const int ty = static_cast<int>(floorf(ay / TILE));
     if (tx < 0 || tx >= COLS || ty < 0 || ty >= ROWS) continue;
-    const char bush = tileAt(g, g.room, tx, ty);
-    if (bush != 'u' && bush != 'y') continue;
-    const int egg = hiddenAt(g, g.room, tx, ty, true);
+    const int egg = wandEggAt(g, g.room, tx, ty);
     if (egg >= 0) {
       findEgg(g, egg, music);
       return true;
     }
+    if (tileAt(g, g.room, tx, ty) != 'u') continue;
     const nest::Tunnel* way = tunnelAt(g.room, tx, ty);
     if (way == nullptr) {
       say(g, "Just a bush.", 30);
@@ -1327,7 +1328,8 @@ void explode(Game& g, Music& music) {
   int egg = -1;
   for (size_t i = 0; i < sizeof(nest::HIDDEN) / sizeof(nest::HIDDEN[0]); ++i) {
     const nest::Hidden& h = nest::HIDDEN[i];
-    if (!h.bush && h.room == g.room && !(g.save.eggsFound >> i & 1) &&
+    if (h.kind != IN_BUSH && h.room == g.room &&
+        !(g.save.eggsFound >> i & 1) &&
         fabsf(h.x * TILE + 10 - g.bombX) <= BLAST_REACH &&
         fabsf(h.y * TILE + 10 - g.bombY) <= BLAST_REACH) {
       egg = i;
@@ -1464,7 +1466,7 @@ void stepShots(Game& g, Music& music) {
           d.y = g.y;
         }
       }
-      if (strchr("#+xbsuy", t) != nullptr) {
+      if (strchr("#+xbsu", t) != nullptr) {
         if (s.type == GUST) {
           s.live = false;
         } else {
@@ -1729,12 +1731,6 @@ void drawTileAt(TFT_eSPI& d, const Game& g, const GameAssetImage* art,
     case 'u':
     case 'U':
       drawBush(d, x, y, t == 'U');
-      break;
-    case 'y':  // the odd bush: purple flowers
-      drawBush(d, x, y, false);
-      d.fillCircle(x + 5, y + 8, 2, TFT_MAGENTA);
-      d.fillCircle(x + 12, y + 4, 2, TFT_MAGENTA);
-      d.fillCircle(x + 15, y + 12, 2, TFT_MAGENTA);
       break;
     case 'X':  // marks the spot
       for (int i = -1; i <= 1; ++i) {

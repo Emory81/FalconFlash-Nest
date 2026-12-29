@@ -439,10 +439,11 @@ CAVES = [((1, 2), 2, 1, TROVE), ((5, 2), 0, 2, FEATHER),
 PLAIN_BUSHES = [(3, 4), (1, 1), (3, 3), (0, 3), (4, 4)]
 # The tunnel to the treasure island: screen and which bush.
 ISLAND = ((3, 4), 0)
-# Infinity eggs under the wand: screen, which bush, and whether the bush looks
-# odd. The others look like any bush; only where they are gives them away.
-BUSH_EGGS = [((2, 2), 0, False), ((3, 4), 2, False), ((0, 3), 1, False),
-             ((3, 3), 0, True), ((4, 4), 2, True), ((1, 1), 1, True)]
+# The one Infinity egg in a bush: screen and which bush. It looks like any other.
+BUSH_EGG = ((2, 2), 0)
+# Screens with an Infinity egg in one of their trees or rocks, which a bomb or
+# the wand brings out. Nothing about it looks different.
+OBSTACLE_EGGS = [(0, 3), (3, 3), (4, 4), (1, 1), (4, 2)]
 # Infinity eggs in roost walls: roost, and whether the wall shows a crack.
 WALL_EGGS = [(1, True), (2, False), (4, True), (5, False), (8, False),
              (9, False)]
@@ -467,16 +468,31 @@ def island(rng):
 
 
 def hide_eggs(rooms, rng):
-    """Returns (room, x, y, in a bush) for every Infinity egg."""
+    """Returns (room, x, y, kind) for every Infinity egg. Kind 0: a roost
+    wall (bomb), 1: a bush (wand), 2: a tree or rock (either)."""
     eggs = []
-    for place, i, odd in BUSH_EGGS:
-        n = next(k for k, r in enumerate(rooms)
-                 if r.area == 0 and r.place == place)
-        x, y = BUSHES[i]
-        assert rooms[n].tiles[y][x] == "u"
-        if odd:
-            rooms[n].tiles[y][x] = "y"
-        eggs.append((n, x, y, 1))
+    screens = {r.place: n for n, r in enumerate(rooms) if r.area == 0}
+    place, i = BUSH_EGG
+    x, y = BUSHES[i]
+    assert rooms[screens[place]].tiles[y][x] == "u"
+    eggs.append((screens[place], x, y, 1))
+    own = random.Random(111)  # so the wall eggs stay where they are
+    for place in OBSTACLE_EGGS:
+        r = rooms[screens[place]]
+        spots = []
+        for y in range(2, H - 2):
+            for x in range(2, W - 2):
+                # Not the walls of a secret corner or of a roost's doorway.
+                if x >= 11 and y >= 6 and any(p == place for p, _, _ in VAULTS):
+                    continue
+                if r.entrance and x <= 6 and y <= 3:
+                    continue
+                if r.tiles[y][x] == "#" and any(
+                        r.tiles[y + dy][x + dx] in ".,:"
+                        for dx, dy in STEP.values()):
+                    spots.append((x, y))
+        assert spots, ("no tree or rock for an egg", place)
+        eggs.append((screens[place],) + own.choice(spots) + (2,))
     for number, cracked in WALL_EGGS:
         spots = []
         for n, r in enumerate(rooms):
@@ -605,7 +621,7 @@ def check(rooms, tunnels, eggs_hidden, extras):
             dx, dy = STEP[side]
             for (x, y) in DOOR[side]:
                 t = r.tiles[y - dy][x - dx]
-                assert t not in "#~+xbsuy", (r.area, r.place, side, t)
+                assert t not in "#~+xbsu", (r.area, r.place, side, t)
     index = {(r.area, r.place): i for i, r in enumerate(rooms)}
     home = index[(0, START)]
     tools = set()  # tool numbers
@@ -646,7 +662,7 @@ def check(rooms, tunnels, eggs_hidden, extras):
                             stack.append((to, tx, ty) if tx else (to, 7, 8))
                         else:
                             stack.append((to, tx + 1, ty))
-                    if t in "#+xuy" or (t in "bs" and not extras):
+                    if t in "#+xu" or (t in "bs" and not extras):
                         continue
                     # The box carries the falcon over one tile of water.
                     if t == "~" and (not extras or r.tiles[y][x] == "~"):
@@ -735,8 +751,9 @@ def emit(rooms, tunnels, eggs):
     out += ["    {%d, %d, %d, %d, %d, %d, %d}," % t for t in tunnels]
     out += ["};", "constexpr uint8_t CAVE_AREA = %d;" % CAVE, ""]
 
-    out += ["// An Infinity egg: in a bush, or else in a wall.",
-            "struct Hidden {", "  uint8_t room, x, y, bush;", "};",
+    out += ["// An Infinity egg. Kind 0 gives way to a bomb, 1 (a bush) to the wand,",
+            "// 2 (a tree or rock) to either.",
+            "struct Hidden {", "  uint8_t room, x, y, kind;", "};",
             "constexpr Hidden HIDDEN[] = {"]
     out += ["    {%d, %d, %d, %d}," % e for e in eggs]
     out += ["};", ""]
